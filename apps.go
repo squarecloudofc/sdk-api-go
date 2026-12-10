@@ -3,7 +3,6 @@ package squarecloud
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -30,7 +29,7 @@ type AppsAPI struct {
 	Envs AppEnvsAPI
 	// Snapshots takes, lists and restores the application's snapshots.
 	Snapshots SnapshotsAPI
-	// Network reports a website's traffic and sets its custom domain.
+	// Network reports the application's traffic and sets its custom domain.
 	Network AppNetworkAPI
 	// Deploys sets up deploys from GitHub and lists past deploys.
 	Deploys AppDeploysAPI
@@ -41,13 +40,13 @@ type AppsAPI struct {
 //
 // The zip is streamed as it is read and never held in memory. Pass an
 // [*os.File] when you can. Its size is then known before the upload starts,
-// its name becomes the name of the uploaded file, and the upload can be
-// repeated after 503 UPLOAD_BUSY. A reader without a name is uploaded as
-// "app.zip". A zip over 100 MB returns [CodeFileTooLarge], before anything is
-// sent when its size is known, or as soon as the stream passes 100 MB. An
-// upload has no time limit, so cancel ctx to stop it. The API returns 400
-// INSUFFICIENT_MEMORY when your plan does not have enough free memory for the
-// application.
+// and its name becomes the name of the uploaded file. A reader without a name
+// is uploaded as "app.zip". A zip over 100 MB returns [CodeFileTooLarge],
+// before anything is sent when its size is known, or as soon as the stream
+// passes 100 MB. An upload has no time limit, so cancel ctx to stop it. The
+// API returns 400 INSUFFICIENT_MEMORY when your plan does not have enough
+// free memory for the application, and 400 UPLOAD_ABORTED when the upload
+// was cut off before its end.
 func (a AppsAPI) Create(ctx context.Context, zip io.Reader) (AppCreated, error) {
 	u, err := newUpload(zip, "", "app.zip")
 	if err != nil {
@@ -67,6 +66,11 @@ func (a AppsAPI) Create(ctx context.Context, zip io.Reader) (AppCreated, error) 
 // time limit. The API returns 403 BLOCKED_PATH when a workspace Maintainer
 // sends one of the application's restricted files, such as an .env file or the
 // configuration file.
+//
+// Commit returns 409 RESTORE_IN_PROGRESS while a snapshot is being restored,
+// 503 CLUSTER_MAINTENANCE_TRY_LATER during maintenance, so try again in a few
+// minutes, and 400 UPLOAD_ABORTED when the upload was cut off before its
+// end.
 func (a AppsAPI) Commit(ctx context.Context, appID string, r io.Reader, path, filename string) error {
 	u, err := newUpload(r, filename, "commit.zip")
 	if err != nil {
@@ -88,8 +92,8 @@ func (a AppsAPI) Delete(ctx context.Context, appID string) error {
 	return a.c.do(ctx, http.MethodDelete, appPath(appID, ""), nil, nil)
 }
 
-// held sends a call that the API can hold open for up to 95 seconds, with a
-// time limit of at least 2 minutes.
+// held sends a call that the API can hold open for up to 95 seconds (90 for
+// the AI), with a time limit of at least 2 minutes.
 func held(ctx context.Context, c *Client, method, path string, in, out any) error {
 	ctx, cancel := c.bound(ctx, heldFloor)
 	defer cancel()
@@ -106,7 +110,10 @@ func held(ctx context.Context, c *Client, method, path string, in, out any) erro
 // CONTAINER_NETWORK_CONFLICT, ACTION_FAILED, or RESTORE_IN_PROGRESS while a
 // snapshot is being restored. The "already" codes mean that the application
 // is already in the state you asked for. They are still returned as errors,
-// so treat them as success when that is what your code needs.
+// so treat them as success when that is what your code needs. A 503
+// ACTION_FAILED means that the server did not hear back in time, so the
+// application may have started anyway. Check [AppsAPI.Status] before you try
+// again.
 func (a AppsAPI) Start(ctx context.Context, appID string) error {
 	return held(ctx, a.c, http.MethodPost, appPath(appID, "/start"), nil, nil)
 }
@@ -141,11 +148,7 @@ func (a AppsAPI) StatusRaw(ctx context.Context, appID string) (RuntimeStatsRaw, 
 // CPU and memory usage. Pass a workspaceID to list the applications shared in
 // that workspace instead, or "" for your own.
 func (a AppsAPI) StatusAll(ctx context.Context, workspaceID string) ([]StatusListItem, error) {
-	p := "/apps/status"
-	if workspaceID != "" {
-		p += "?" + url.Values{"workspaceId": {workspaceID}}.Encode()
-	}
-	return call[[]StatusListItem](ctx, a.c, http.MethodGet, p, nil)
+	return call[[]StatusListItem](ctx, a.c, http.MethodGet, withQuery("/apps/status", "workspaceId", workspaceID), nil)
 }
 
 // Logs returns the application's most recent output, with standard output
@@ -194,7 +197,8 @@ type AppDeploysAPI struct{ c *Client }
 
 // List returns the application's recent deploys. Each deploy is a list of
 // [DeployEvent] values that goes from "pending" to "success" or "error". See
-// [AppsAPI] for workspace applications.
+// [AppsAPI] for workspace applications, where List needs the Manager role or
+// higher and returns 403 PERMISSION_DENIED to a viewer.
 func (d AppDeploysAPI) List(ctx context.Context, appID string) ([][]DeployEvent, error) {
 	return call[[][]DeployEvent](ctx, d.c, http.MethodGet, appPath(appID, "/deployments"), nil)
 }
@@ -208,9 +212,10 @@ func (d AppDeploysAPI) Current(ctx context.Context, appID string) (DeployCurrent
 
 // SetWebhook turns on deploys from a GitHub webhook and returns the webhook
 // URL to add to your repository on GitHub. accessToken is a GitHub personal
-// access token, which starts with "ghp_" or "github_pat_". Pass "@" to remove
-// the webhook, in which case the returned URL is "". Any other token returns
-// 400 INVALID_ACCESS_TOKEN. See [AppsAPI] for workspace applications.
+// access token of at most 255 characters, which starts with "ghp_" or
+// "github_pat_". Pass "@" to remove the webhook, in which case the returned
+// URL is "". Any other token returns 400 INVALID_ACCESS_TOKEN. See [AppsAPI]
+// for workspace applications.
 func (d AppDeploysAPI) SetWebhook(ctx context.Context, appID, accessToken string) (string, error) {
 	r, err := call[struct {
 		Webhook string `json:"webhook"`
@@ -224,11 +229,11 @@ func (d AppDeploysAPI) SetWebhook(ctx context.Context, appID, accessToken string
 // written as "owner/name". See [AppsAPI] for workspace applications.
 //
 // Linking and unlinking each need an API key with the apps:deploy scope, and
-// they share a limit of 3 calls a minute. Your GitHub account must be connected to Square
-// Cloud, or the call returns 403 GITHUB_NOT_CONNECTED. The account must have
-// the GitHub App installed on the repository, or the call returns 403
-// REPOSITORY_NOT_AVAILABLE. It must also be able to write to the repository,
-// or the call returns 403 REPOSITORY_PERMISSION_REQUIRED.
+// they share a limit of 3 calls a minute. Your GitHub account must be
+// connected to Square Cloud, or the call returns 403 GITHUB_NOT_CONNECTED.
+// The account must have the GitHub App installed on the repository, or the
+// call returns 403 REPOSITORY_NOT_AVAILABLE. It must also be able to write to
+// the repository, or the call returns 403 REPOSITORY_PERMISSION_REQUIRED.
 //
 // A 502 FAILED_TO_FETCH means that GitHub did not confirm the branch, and it
 // is safe to try again. A 409 REPOSITORY_BRANCH_ALREADY_CONFIGURED means that
@@ -263,6 +268,11 @@ func (d AppDeploysAPI) UnlinkGithubApp(ctx context.Context, appID string) error 
 // with 409 ENV_BUSY. The SDK does not retry it, so try again yourself. Static
 // applications have no environment variables, so every method returns 400
 // STATIC_APP_ENV_NOT_SUPPORTED for them.
+//
+// A value can span several lines, such as a PEM key between quotes. When the
+// application's .env file cannot be read, such as a value with an unclosed
+// quote, Set and Delete return 409 ENV_FILE_UNPARSEABLE. Replace rewrites the
+// whole file and fixes it.
 type AppEnvsAPI struct{ c *Client }
 
 // Get returns the application's environment variables. See [AppsAPI] for
@@ -301,7 +311,9 @@ type AppFilesAPI struct{ c *Client }
 // List returns the entries of the directory path, or of the root directory
 // when path is "". A missing directory returns 404 FILE_NOT_FOUND, and a
 // directory that the API protects returns 403 BLOCKED_PATH. See [AppsAPI]
-// for workspace applications.
+// for workspace applications. A workspace Maintainer, or a lower role, does
+// not see the application's restricted files, such as .env files and the
+// configuration file.
 func (f AppFilesAPI) List(ctx context.Context, appID, path string) ([]FileEntry, error) {
 	return call[[]FileEntry](ctx, f.c, http.MethodGet, withQuery(appPath(appID, "/files"), "path", path), nil)
 }
@@ -318,6 +330,10 @@ func withQuery(p, k, v string) string {
 // 10 MB returns 413 FILE_TOO_LARGE, a missing file returns 404
 // FILE_NOT_FOUND, and a file the server cannot read returns 400 READ_FAILED.
 // See [AppsAPI] for workspace applications.
+//
+// Your account can have at most 4 reads in progress at once. Past that, Read
+// returns 429 RATE_LIMITED, the same code as the account rate limit, so keep
+// your reads to 4 at a time.
 func (f AppFilesAPI) Read(ctx context.Context, appID, path string) ([]byte, error) {
 	q := url.Values{"encoding": {"base64"}}
 	if path != "" {
@@ -336,8 +352,9 @@ func (f AppFilesAPI) Read(ctx context.Context, appID, path string) ([]byte, erro
 //
 // Content over 10 MB returns [CodeFileTooLarge] without sending anything.
 // Upload larger files with [AppsAPI.Commit] instead. The API returns 400
-// WRITE_FAILED when it cannot write the file. Content over 1 MiB has no time
-// limit, so only ctx stops it.
+// WRITE_FAILED when it cannot write the file, and 400 SUBDOMAIN_REQUIRED when
+// the configuration file of a website has no SUBDOMAIN. Content over 1 MiB
+// has no time limit, so only ctx stops it.
 func (f AppFilesAPI) Write(ctx context.Context, appID, path string, content []byte) error {
 	if len(content) > maxFileSize {
 		return f.c.localError(http.MethodPut, appPath(appID, "/files"), CodeFileTooLarge, msgFileTooLarge)
@@ -348,22 +365,30 @@ func (f AppFilesAPI) Write(ctx context.Context, appID, path string, content []by
 		defer cancel()
 	}
 	// The content is always sent as base64, so binary files arrive intact.
-	// The request is about 1.33 times the size of the content.
-	b, _ := json.Marshal(struct { // strings cannot fail
+	// encoding/json writes a []byte as standard base64 straight into the
+	// request, which is about 1.33 times the size of the content.
+	if content == nil {
+		content = []byte{} // "" rather than null
+	}
+	b, _ := json.Marshal(struct { // cannot fail
 		Path     string `json:"path"`
-		Content  string `json:"content"`
+		Content  []byte `json:"content"`
 		Encoding string `json:"encoding"`
-	}{path, base64.StdEncoding.EncodeToString(content), "base64"})
+	}{path, content, "base64"})
 	return f.c.do(ctx, http.MethodPut, appPath(appID, "/files"), json.RawMessage(b), nil)
 }
 
 // Move moves or renames the file at path to the new path to. See [AppsAPI]
-// for workspace applications.
+// for workspace applications. A workspace Maintainer, or a lower role, gets
+// 403 PERMISSION_DENIED for a directory that holds a restricted file, such as
+// an .env file.
 func (f AppFilesAPI) Move(ctx context.Context, appID, path, to string) error {
 	return f.c.do(ctx, http.MethodPatch, appPath(appID, "/files"), map[string]string{"path": path, "to": to}, nil)
 }
 
 // Delete deletes the file at path. See [AppsAPI] for workspace applications.
+// A workspace Maintainer, or a lower role, gets 403 PERMISSION_DENIED for a
+// directory that holds a restricted file, such as an .env file.
 func (f AppFilesAPI) Delete(ctx context.Context, appID, path string) error {
 	return f.c.do(ctx, http.MethodDelete, appPath(appID, "/files"), map[string]string{"path": path}, nil)
 }
@@ -378,9 +403,11 @@ type SnapshotsAPI struct {
 }
 
 // List returns the snapshots of the application or database id, each with a
-// download link. It returns 503 SNAPSHOTS_UNAVAILABLE while snapshot storage
-// cannot answer. The SDK does not retry that error, and the API suggests
-// waiting about 30 seconds. See [AppsAPI] for workspace applications.
+// download link. Listings are cached, so a listed link can have only about
+// 15 minutes left. It returns 503 SNAPSHOTS_UNAVAILABLE while snapshot
+// storage cannot answer. The SDK does not retry that error, and the API
+// suggests waiting about 30 seconds. See [AppsAPI] for workspace
+// applications.
 func (s SnapshotsAPI) List(ctx context.Context, id string) ([]Snapshot, error) {
 	return call[[]Snapshot](ctx, s.c, http.MethodGet, s.base+url.PathEscape(id)+"/snapshots", nil)
 }
@@ -399,7 +426,8 @@ func (s SnapshotsAPI) List(ctx context.Context, id string) ([]Snapshot, error) {
 // empty.
 //
 // Create returns 409 RESTORE_IN_PROGRESS while a snapshot is being restored,
-// so try again when the restore ends. It returns 429
+// and for databases also 409 UPGRADE_IN_PROGRESS while the engine is
+// upgraded, so try again when that ends. It returns 429
 // DAILY_SNAPSHOTS_LIMIT_REACHED when you have used your plan's daily
 // snapshots, and 503 CLUSTER_MAINTENANCE_TRY_LATER during maintenance, so try
 // again in a few minutes.
@@ -426,9 +454,15 @@ func (s SnapshotsAPI) Create(ctx context.Context, id string) (SnapshotCreated, e
 //     SNAPSHOT_RESTORE_FAILED, SNAPSHOT_CORRUPT, RESTORE_INTERRUPTED or
 //     CONTAINER_NOT_FOUND.
 //   - 409 RESTORE_IN_PROGRESS or SNAPSHOT_IN_PROGRESS, while another restore
-//     or a snapshot is running.
+//     or a snapshot is running. For applications, 409
+//     CONTAINER_TEMPORARILY_SUSPENDED while the application is suspended.
+//     For databases, 409 UPGRADE_IN_PROGRESS while the engine is upgraded.
 //   - 413 PAYLOAD_TOO_LARGE.
-//   - 503 CLUSTER_MAINTENANCE_TRY_LATER, during maintenance.
+//   - 429 DAILY_RESTORES_LIMIT_REACHED when you have used the restores of
+//     the day, which your plan sets for applications and databases together.
+//     Trying again is useless until the 24-hour window moves on.
+//   - 503 CLUSTER_MAINTENANCE_TRY_LATER, during maintenance, and 503
+//     SNAPSHOTS_UNAVAILABLE while snapshot storage cannot answer.
 func (s SnapshotsAPI) Restore(ctx context.Context, id, name, versionID string) (SnapshotRestored, error) {
 	var out SnapshotRestored
 	err := held(ctx, s.c, http.MethodPost, s.base+url.PathEscape(id)+"/snapshots/restore",
@@ -448,8 +482,9 @@ func (s SnapshotsAPI) RestoreState(ctx context.Context, id string) (SnapshotRest
 	return call[SnapshotRestoreState](ctx, s.c, http.MethodGet, s.base+url.PathEscape(id)+"/snapshots/restore", nil)
 }
 
-// AppNetworkAPI reports the traffic of a website and sets its custom domain.
-// Its methods work only for websites.
+// AppNetworkAPI reports the traffic of an application and sets its custom
+// domain. Outbound works for every application, and the other methods work
+// only for websites.
 //
 // Analytics, Errors, Logs and Performance cover the traffic from start to
 // end. The API keeps 7 days of traffic, so start reaches back at most 7 days.
@@ -537,16 +572,35 @@ func (n AppNetworkAPI) DNS(ctx context.Context, appID string) ([]DNSRecord, erro
 // workspace applications.
 //
 // It returns 403 UPGRADE_REQUIRED on plans other than Standard, Pro and
-// Enterprise, and 400 RESERVED_DOMAIN for a Square Cloud domain. It returns
-// 409 DOMAIN_ALREADY_EXISTS when another account uses the domain, and 403
+// Enterprise, 400 RESERVED_DOMAIN for a Square Cloud domain, and 400
+// NOT_A_WEBSITE when the application has no subdomain. It returns 409
+// DOMAIN_ALREADY_EXISTS when another account uses the domain, and 403
 // LOAD_BALANCER_LIMIT_REACHED when the domain is already on as many of your
 // applications as your plan allows.
+//
+// Every call counts toward a limit of 30 calls every 5 minutes for the
+// application's owner. Claiming a domain that is new to the account also
+// counts toward 10 every 5 minutes and 50 a day.
 func (n AppNetworkAPI) SetDomain(ctx context.Context, appID, domain string) error {
 	return n.c.do(ctx, http.MethodPost, appPath(appID, "/network/custom"), map[string]string{"custom": domain}, nil)
 }
 
 // PurgeCache clears the responses cached at the edge for the application's
-// domains. See [AppsAPI] for workspace applications.
+// domains. It returns 400 NO_DOMAIN when the application has no domain. See
+// [AppsAPI] for workspace applications.
 func (n AppNetworkAPI) PurgeCache(ctx context.Context, appID string) error {
 	return n.c.do(ctx, http.MethodPost, appPath(appID, "/network/purge_cache"), nil, nil)
+}
+
+// Outbound returns the connections that the application opened to other
+// hosts in the last 15 minutes, one entry per host, with the connections of
+// each minute. It is the other direction of [AppNetworkAPI.Logs]. See
+// [AppsAPI] for workspace applications, where Outbound needs the Manager
+// role or higher.
+//
+// Outbound allows 10 calls a minute per application. It returns 409
+// OUTBOUND_UNAVAILABLE when outbound connections are not recorded where the
+// application runs, and 500 OUTBOUND_FAILED when they could not be read.
+func (n AppNetworkAPI) Outbound(ctx context.Context, appID string) (NetworkOutbound, error) {
+	return call[NetworkOutbound](ctx, n.c, http.MethodGet, appPath(appID, "/network/outbound"), nil)
 }

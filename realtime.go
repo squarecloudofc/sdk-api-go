@@ -141,7 +141,7 @@ func (s *Realtime) connect() error {
 			return err
 		}
 		if !wait(s.ctx, backoff(attempt)) {
-			return ctxError(s.ctx, http.MethodGet, e.Path)
+			return netError(http.MethodGet, e.Path, s.ctx.Err())
 		}
 	}
 }

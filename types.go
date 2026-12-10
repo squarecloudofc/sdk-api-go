@@ -41,6 +41,11 @@ type Plan struct {
 	// Duration is when the plan expires, in Unix milliseconds. It is nil when
 	// the account has no active plan.
 	Duration *int64 `json:"duration"`
+	// AnchorDay is the plan's due day, from 1 to 31 in Brasília time. Each
+	// period ends on that day, or on the last day of a month that does not
+	// have it. It is 0 on a plan that has not renewed since the API started
+	// to report it, and the day of Duration applies then.
+	AnchorDay int `json:"anchor_day,omitempty"`
 }
 
 // PlanMemory is the memory of a [Plan] in MB. Limit is the total, Available
@@ -410,7 +415,9 @@ type Snapshot struct {
 	Key string `json:"key"`
 	// VersionID identifies this version of the snapshot.
 	VersionID string `json:"version_id"`
-	// URL is the download link. It is valid for 1 hour.
+	// URL is the download link. It is valid for 1 hour from when it was
+	// issued, but listings are cached, so a listed link can have only about
+	// 15 minutes left. List again for a fresh link.
 	URL string `json:"url"`
 	// Runtime is what the archive holds: the application's language, such as
 	// "python", or the database engine, such as "postgres". It is nil on old
@@ -447,8 +454,15 @@ type SnapshotRestoreState struct {
 	// State is "queued" or "running" while the restore runs, "success" or
 	// "error" for 1 hour after it ends, and "none" otherwise.
 	State string `json:"state"`
-	// Step is the current step while the restore runs, and "done" once it
-	// ends.
+	// Step is the current step while the restore runs. Every restore starts
+	// at "queued", then "inspect", and ends at "done", or at "interrupted"
+	// when it stopped in the middle, with Code RESTORE_INTERRUPTED. In
+	// between, an application goes through "download", "preflight",
+	// "verify", "lock", "stop", "wipe", "unzip" and "start". A database goes
+	// through "download", "preflight", "verify", "pull", "unzip", "stop",
+	// "init", "load", "start" and "cleanup", plus "recovery" when the
+	// snapshot comes from another MySQL or MongoDB database. New steps can
+	// appear, so show a step you do not know as it is.
 	Step string `json:"step,omitempty"`
 	// Code says why the restore failed when State is "error".
 	Code string `json:"code,omitempty"`
@@ -507,6 +521,8 @@ type LoadBalancerApp struct {
 }
 
 // DNSRecord is one record to create at your DNS provider for a custom domain.
+// The domain is fully set up when every record that is neither Fallback nor
+// Optional has the Status "active".
 type DNSRecord struct {
 	// Type is "txt" or "cname".
 	Type  string `json:"type"`
@@ -520,6 +536,83 @@ type DNSRecord struct {
 	// replace every SSL TXT record. Create either that CNAME or the TXT
 	// records, never both.
 	Fallback bool `json:"fallback,omitempty"`
+	// Proxied is true on the traffic CNAME record when the domain reaches
+	// Square Cloud through your own proxy, which already serves HTTPS for it.
+	// The SSL TXT records are then Optional.
+	Proxied bool `json:"proxied,omitempty"`
+	// Optional is true on the SSL TXT records while the domain is Proxied.
+	// They are needed only if you turn that proxy off.
+	Optional bool `json:"optional,omitempty"`
+	// Observed is what public DNS holds for a TXT record that is not active
+	// yet, when it could be read. "match" means that the value is published
+	// and validation follows within minutes. "mismatch" means that the name
+	// holds another value, usually an old one, so replace it. "absent" means
+	// that nothing is published there yet. It is "" otherwise.
+	Observed string `json:"observed,omitempty"`
+}
+
+// NetworkOutbound is what [AppNetworkAPI.Outbound] returns: the connections
+// that the application opened to other hosts in the last 15 minutes.
+type NetworkOutbound struct {
+	// Window is the period covered.
+	Window OutboundWindow `json:"window"`
+	// Hosts holds one entry per host, at most 64. A stopped application has
+	// none.
+	Hosts []OutboundHost `json:"hosts"`
+	// Other counts the hosts and connections beyond those 64.
+	Other OutboundOther `json:"other"`
+	// ConnectionsPerMinute counts the new connections of each minute.
+	ConnectionsPerMinute []OutboundMinute `json:"connections_per_minute"`
+}
+
+// OutboundWindow is the period of a [NetworkOutbound]. From and To are nil
+// when no connection was seen.
+type OutboundWindow struct {
+	From *time.Time `json:"from"`
+	To   *time.Time `json:"to"`
+}
+
+// OutboundHost is one host that the application connected to. A pointer
+// field is nil when it is unknown.
+type OutboundHost struct {
+	// Host is the hostname, or the bare IP address when Source is "ip".
+	Host string `json:"host"`
+	// Platform is a known platform, such as "discord".
+	Platform *string `json:"platform"`
+	// Source is where the hostname came from: "sni", "quic" or "ech" for the
+	// connection's own greeting, "dns" for a lookup, or "ip" when there was
+	// none.
+	Source *string `json:"source"`
+	// Protocol is "tcp" or "quic".
+	Protocol *string `json:"protocol"`
+	// Connections counts the new connections in the period.
+	Connections int64 `json:"connections"`
+	// RequestsPerSecond is an estimate, set only for the destinations that
+	// Square Cloud watches.
+	RequestsPerSecond *float64 `json:"requests_per_second"`
+	// BytesOut is the bytes sent, set only for the destinations that Square
+	// Cloud watches.
+	BytesOut  *int64     `json:"bytes_out"`
+	FirstSeen *time.Time `json:"first_seen"`
+	LastSeen  *time.Time `json:"last_seen"`
+	// Destinations holds up to 3 addresses written as "ip:port".
+	Destinations []string `json:"destinations"`
+	// Approx is true when the counts are approximate.
+	Approx bool `json:"approx"`
+}
+
+// OutboundOther counts the hosts and connections of a [NetworkOutbound] that
+// did not fit in its Hosts.
+type OutboundOther struct {
+	Hosts       int64 `json:"hosts"`
+	Connections int64 `json:"connections"`
+}
+
+// OutboundMinute is the number of new connections in the minute that starts
+// at At.
+type OutboundMinute struct {
+	At    time.Time `json:"at"`
+	Count int64     `json:"count"`
 }
 
 // AnalyticsFilters narrows the results of [AppNetworkAPI.Analytics]. Leave a
@@ -784,7 +877,9 @@ type Database struct {
 	// RAM is the memory allocated to the database, in MB.
 	RAM  int          `json:"ram"`
 	Type DatabaseType `json:"type"`
-	// Port is the TCP port that the database listens on.
+	// Port is the TCP port that the database listens on. It is 0 when the API
+	// does not send it, which is the case for a workspace member with the
+	// View or Manager role.
 	Port      int       `json:"port"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -793,7 +888,7 @@ type Database struct {
 type DatabaseCreate struct {
 	Name string `json:"name"`
 	// Memory is the memory to allocate, in MB. Redis needs at least 512 and
-	// the other engines at least 1024.
+	// the other engines at least 1024. The most is 32768.
 	Memory int          `json:"memory"`
 	Type   DatabaseType `json:"type"`
 	// Version is the engine version. It can be a full version or a major or
@@ -805,7 +900,10 @@ type DatabaseCreate struct {
 // left at its zero value does not change, but at least one must be set.
 type DatabaseUpdate struct {
 	Name string `json:"name,omitempty"`
-	// RAM is the new memory, in MB.
+	// RAM is the new memory, in MB, with the same limits as
+	// [DatabaseCreate.Memory]. Changing it restarts PostgreSQL, MySQL and
+	// Redis databases, which drops their connections. MongoDB resizes
+	// without a restart.
 	RAM int `json:"ram,omitempty"`
 }
 
@@ -844,7 +942,8 @@ const (
 
 // ---- Workspaces ----
 
-// Workspace is a workspace with its members and shared applications.
+// Workspace is a workspace with its members and shared applications and
+// databases.
 type Workspace struct {
 	// ID is 32 hexadecimal characters, or 40 for older workspaces.
 	ID   string `json:"id"`
@@ -853,7 +952,57 @@ type Workspace struct {
 	Owner        string            `json:"owner"`
 	Members      []WorkspaceMember `json:"members"`
 	Applications []WorkspaceApp    `json:"applications"`
-	CreatedAt    time.Time         `json:"createdAt"`
+	// Databases lists the owner's databases shared in the workspace.
+	Databases []WorkspaceDatabase `json:"databases,omitempty"`
+	// Icon is the icon that the owner chose, or nil when none was set.
+	Icon      *WorkspaceIcon `json:"icon,omitempty"`
+	CreatedAt time.Time      `json:"createdAt"`
+	// OwnerFeatures says what the owner's plan gives the members. Only
+	// [WorkspacesAPI.Get] sends it, so it is nil in [WorkspacesAPI.List].
+	OwnerFeatures *WorkspaceOwnerFeatures `json:"owner_features,omitempty"`
+}
+
+// WorkspaceIcon is the icon of a [Workspace]. Name is one of "briefcase",
+// "buildings", "code", "terminal", "rocket", "robot", "game-controller",
+// "storefront", "shopping-cart", "globe", "lightning", "flask",
+// "graduation-cap", "heart", "music-note", "camera", "palette",
+// "chat-circle", "users-three", "shield-check", "database", "cpu", "leaf" and
+// "star". Color is one of the 8 colors of the Square Cloud dashboard, such as
+// "blue", "green" or "teal". Any other value returns 400 INVALID_ICON.
+type WorkspaceIcon struct {
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+// WorkspaceOwnerFeatures says which features of the owner's plan the members
+// of a [Workspace] get: the network analytics of the shared applications, and
+// the activity of the workspace.
+type WorkspaceOwnerFeatures struct {
+	NetworkAnalytics bool `json:"network_analytics"`
+	Activity         bool `json:"activity"`
+}
+
+// WorkspaceDatabase is a database shared in a [Workspace]. Members reach it
+// with the composite id described in [DatabasesAPI].
+type WorkspaceDatabase struct {
+	ID   string       `json:"id"`
+	Name string       `json:"name"`
+	Type DatabaseType `json:"type"`
+	// RAM is the memory allocated to the database, in MB.
+	RAM int `json:"ram"`
+}
+
+// WorkspaceUpdate holds the changes that [WorkspacesAPI.Update] makes. A
+// field left at its zero value does not change, but at least one change is
+// needed.
+type WorkspaceUpdate struct {
+	// Name is the new name, from 1 to 32 letters, accented letters included,
+	// numbers, spaces, hyphens and underscores.
+	Name string
+	// Icon is the new icon. See [WorkspaceIcon] for the names and colors.
+	Icon WorkspaceIcon
+	// ClearIcon removes the icon. It is ignored when Icon is set.
+	ClearIcon bool
 }
 
 // WorkspaceMember is a member of a [Workspace].
@@ -866,6 +1015,35 @@ type WorkspaceMember struct {
 	// Group is "owner" or one of the [WorkspaceGroup] values.
 	Group    string    `json:"group"`
 	JoinedAt time.Time `json:"joinedAt"`
+	// ExpiresAt is when the member's access ends, or nil when it does not
+	// expire. Once it passes, the member no longer sees the workspace, and its
+	// resources return 404 to them.
+	ExpiresAt *time.Time `json:"expires_at"`
+	// Alerts says whether the member gets the workspace's alerts. The API
+	// sends it only on your own row, and on every row when you are the owner.
+	// It is nil otherwise.
+	Alerts *bool `json:"alerts,omitempty"`
+	// LastActiveAt is the member's last activity. The API sends it only to
+	// the owner and to active admins, and it is nil when unknown.
+	LastActiveAt *time.Time `json:"last_active_at,omitempty"`
+}
+
+// WorkspaceMemberUpdate holds the changes that
+// [WorkspaceMembersAPI.UpdateWith] makes. A field left at its zero value does
+// not change, but at least one change is needed.
+type WorkspaceMemberUpdate struct {
+	// Group is the new group, and so the new permissions.
+	Group WorkspaceGroup
+	// ExpiresAt is when the member's access ends. It must be in the future
+	// and at most 365 days ahead, or the call returns 400 INVALID_EXPIRES_AT.
+	ExpiresAt time.Time
+	// ClearExpiresAt removes the deadline, so the access never ends. It is
+	// ignored when ExpiresAt is set.
+	ClearExpiresAt bool
+	// Alerts turns the member's workspace alerts on or off. The owner can set
+	// either value, and a member can only turn their own alerts off, with
+	// nothing else in the update.
+	Alerts *bool
 }
 
 // WorkspaceApp is an application shared in a [Workspace].
@@ -897,16 +1075,24 @@ type WorkspaceGroup string
 
 // WorkspaceGroup values.
 const (
-	GroupAdmin    WorkspaceGroup = "admin"    // An admin has full control, like the owner.
-	GroupMaintain WorkspaceGroup = "maintain" // A maintainer has manager access, plus commits, files, DNS and the cache.
-	GroupManager  WorkspaceGroup = "manager"  // A manager can monitor, start, stop and restart applications.
-	GroupView     WorkspaceGroup = "view"     // A viewer can only read.
+	// GroupAdmin has full control, like the owner, including snapshot
+	// restores and database credential resets.
+	GroupAdmin WorkspaceGroup = "admin"
+	// GroupMaintain is the developer role. It has manager access, plus
+	// commits, files, environment variables, DNS, the cache, creating and
+	// listing snapshots, and the data of shared databases.
+	GroupMaintain WorkspaceGroup = "maintain"
+	// GroupManager can monitor, start, stop and restart applications and
+	// databases, and read deploys and outbound connections.
+	GroupManager WorkspaceGroup = "manager"
+	// GroupView can only read.
+	GroupView WorkspaceGroup = "view"
 )
 
 // ---- AI ----
 
 // ChatRequest is the request of [AIAPI.Chat], in the OpenAI chat completions
-// format. Streaming is not supported.
+// format. This SDK does not stream replies, so it has no stream field.
 type ChatRequest struct {
 	// Model is ignored, because every request uses the "cubic" model.
 	Model string `json:"model,omitempty"`
@@ -927,6 +1113,13 @@ type ChatRequest struct {
 	// Temperature controls how varied the reply is. Leave it nil for the
 	// default.
 	Temperature *float64 `json:"temperature,omitempty"`
+	// Stop holds up to 4 sequences that end the reply. The reply does not
+	// include the sequence.
+	Stop []string `json:"stop,omitempty"`
+	// ReasoningEffort lets the model think before it answers: "none", the
+	// default, or "minimal", "low", "medium" or "high". The thinking counts
+	// as completion tokens, and its text is never returned.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // ChatMessage is one message of a conversation.
@@ -936,11 +1129,36 @@ type ChatMessage struct {
 	// Content is the text of the message. It is always sent, even when it is
 	// "", because the API requires it.
 	Content string `json:"content"`
+	// ContentParts, when it is not nil, is sent instead of Content, as a list
+	// of text parts that the API joins with line breaks. It is never filled
+	// in a reply.
+	ContentParts []string `json:"-"`
 	// ToolCallID is the id of the tool call that a "tool" message answers.
 	ToolCallID string `json:"tool_call_id,omitempty"`
 	// ToolCalls holds the tool calls of an "assistant" message, as OpenAI
 	// JSON objects.
 	ToolCalls []json.RawMessage `json:"tool_calls,omitempty"`
+}
+
+// MarshalJSON sends ContentParts, when it is set, as the content of the
+// message.
+func (m ChatMessage) MarshalJSON() ([]byte, error) {
+	type plain ChatMessage // without this method
+	if m.ContentParts == nil {
+		return json.Marshal(plain(m))
+	}
+	type part struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	parts := make([]part, len(m.ContentParts))
+	for i, t := range m.ContentParts {
+		parts[i] = part{"text", t}
+	}
+	return json.Marshal(struct {
+		plain
+		Content []part `json:"content"` // shadows plain.Content
+	}{plain(m), parts})
 }
 
 // ChatCompletion is the reply of [AIAPI.Chat], in the OpenAI chat completions
@@ -968,4 +1186,73 @@ type ChatUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+}
+
+// DecisionRequest is the request of [AIAPI.Decide]: the content to evaluate
+// and up to 16 questions about it.
+type DecisionRequest struct {
+	// Model is ignored, because every request uses the "cubic-decision"
+	// model.
+	Model string `json:"model,omitempty"`
+	// State is the content that the questions are about: a non-empty string,
+	// or any value that encodes as a JSON object or array of related context.
+	State any `json:"state"`
+	// Questions maps each question's name to the question. A name has up to
+	// 64 letters, digits, "_", "-" and ".".
+	Questions map[string]DecisionQuestion `json:"questions"`
+}
+
+// DecisionQuestion is one question of a [DecisionRequest].
+type DecisionQuestion struct {
+	// Type is "noul" for a yes or no question, "choice" to pick one of the
+	// options in Criteria, or "score" to place the State on the scale in
+	// Criteria.
+	Type string `json:"type"`
+	// Instructions is optional guidance: a string, or any value that encodes
+	// as a JSON object or array.
+	Instructions any `json:"instructions,omitempty"`
+	// Criteria depends on Type. For "choice", it is a map of 2 to 32 options,
+	// from each option's name to what it means. For "score", it is a list of
+	// 2 to 32 levels, lowest first. For "noul", it is optional, and can be a
+	// map with the keys "true" and "false" that describes each side.
+	Criteria any `json:"criteria,omitempty"`
+}
+
+// Decision is the reply of [AIAPI.Decide].
+type Decision struct {
+	ID     string `json:"id"`
+	Object string `json:"object"`
+	// Created is when the reply was made, in Unix seconds.
+	Created int64  `json:"created"`
+	Model   string `json:"model"`
+	// Answers maps each question's name to its answer.
+	Answers map[string]DecisionAnswer `json:"answers"`
+	Usage   DecisionUsage             `json:"usage"`
+}
+
+// DecisionAnswer is the answer to one [DecisionQuestion]. Type is the
+// question's type, or "refusal" when the model declined the question, in
+// which case the other fields are empty.
+type DecisionAnswer struct {
+	Type string `json:"type"`
+	// Noul is the probability of yes, from 0 to 1, for a "noul" question.
+	Noul *float64 `json:"noul,omitempty"`
+	// Choice is the chosen option of a "choice" question.
+	Choice string `json:"choice,omitempty"`
+	// Score is the position on the scale of a "score" question.
+	Score *float64 `json:"score,omitempty"`
+	// Confidence is how sure the model is, from 0 to 1.
+	Confidence float64 `json:"confidence,omitempty"`
+	// Probabilities maps each option of a "choice" question, or each level
+	// of a "score" question, to its probability.
+	Probabilities map[string]float64 `json:"probabilities,omitempty"`
+	// Legend names each level of a "score" question, as the model sent it.
+	Legend json.RawMessage `json:"legend,omitempty"`
+}
+
+// DecisionUsage counts the tokens of a [Decision].
+type DecisionUsage struct {
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+	TotalTokens  int `json:"total_tokens"`
 }

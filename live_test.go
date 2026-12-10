@@ -385,9 +385,12 @@ func TestLive(t *testing.T) {
 	liveWorkspace(l, name, appID)
 	liveDatabase(l, name)
 
-	// 8. AI: one short request.
+	// 8. AI: one short chat and one decision.
 	gatedVal(l, "AI.Chat", func() (ChatCompletion, error) {
 		return c.AI.Chat(ctx, ChatRequest{Messages: []ChatMessage{{Role: "user", Content: "ping"}}, MaxTokens: 5})
+	})
+	gatedVal(l, "AI.Decide", func() (Decision, error) {
+		return c.AI.Decide(ctx, DecisionRequest{State: "ping", Questions: map[string]DecisionQuestion{"greeting": {Type: "noul"}}})
 	})
 
 	// Every public method was touched, by success or by an asserted error.
@@ -604,6 +607,14 @@ func liveNetwork(l *liveRun, id string, web bool) {
 		return err
 	})
 	l.okOr4xx("Apps.Network.PurgeCache", func() error { return c.Apps.Network.PurgeCache(ctx, id) })
+	// Any application: 409 OUTBOUND_UNAVAILABLE where connections are not recorded.
+	l.okOr4xx("Apps.Network.Outbound", func() error {
+		out, err := c.Apps.Network.Outbound(ctx, id)
+		if err == nil {
+			l.shape("Apps.Network.Outbound", out)
+		}
+		return err
+	})
 	// Never a well-formed domain: on a paid plan it is registered at the
 	// CDN. A malformed one is refused first on every plan, and "@" on an app
 	// without a custom domain only clears the field (as in JS and PY).
@@ -716,6 +727,22 @@ func liveWorkspace(l *liveRun, name, appID string) {
 		}
 		return nil
 	})
+	// The same name, so the sweep still finds the workspace by its prefix.
+	either("Workspaces.Update", func() error {
+		return c.Workspaces.Update(ctx, wsID, WorkspaceUpdate{Name: name, Icon: WorkspaceIcon{Name: "rocket", Color: "teal"}})
+	})
+	either("Databases.StatusAllIn", func() error {
+		items, err := c.Databases.StatusAllIn(ctx, wsID)
+		if err == nil {
+			l.shape("Databases.StatusAllIn", items)
+		}
+		return err
+	})
+	// The suite's database comes later, so these assert the refusal of a
+	// database that does not exist.
+	missing := strings.Repeat("0", 32)
+	l.fails("Workspaces.Databases.Add", "", func() error { return c.Workspaces.Databases.Add(ctx, wsID, missing) })
+	l.fails("Workspaces.Databases.Remove", "", func() error { return c.Workspaces.Databases.Remove(ctx, wsID, missing) })
 	if appID != "" {
 		either("Workspaces.Apps.Add", func() error { return c.Workspaces.Apps.Add(ctx, wsID, appID) })
 		if created {
@@ -727,14 +754,22 @@ func liveWorkspace(l *liveRun, name, appID string) {
 			})
 		}
 		either("Workspaces.Apps.Remove", func() error { return c.Workspaces.Apps.Remove(ctx, wsID, appID) })
+		either("Workspaces.Apps.AddMany", func() error { return c.Workspaces.Apps.AddMany(ctx, wsID, appID) })
+		either("Workspaces.Apps.Remove", func() error { return c.Workspaces.Apps.Remove(ctx, wsID, appID) })
 	}
 	l.fails("Workspaces.Members.Add", "", func() error { return c.Workspaces.Members.Add(ctx, wsID, "invalid", GroupView) })
+	l.fails("Workspaces.Members.AddUntil", "", func() error {
+		return c.Workspaces.Members.AddUntil(ctx, wsID, "invalid", GroupView, time.Now().Add(24*time.Hour))
+	})
 	// An unknown member is 404 MEMBER_NOT_FOUND in an existing workspace.
 	member := ""
 	if created {
 		member = CodeMemberNotFound
 	}
 	l.fails("Workspaces.Members.Update", member, func() error { return c.Workspaces.Members.Update(ctx, wsID, "0", GroupView) })
+	l.fails("Workspaces.Members.UpdateWith", member, func() error {
+		return c.Workspaces.Members.UpdateWith(ctx, wsID, "0", WorkspaceMemberUpdate{Group: GroupView, ClearExpiresAt: true})
+	})
 	l.fails("Workspaces.Members.Remove", member, func() error { return c.Workspaces.Members.Remove(ctx, wsID, "0") })
 	l.fails("Workspaces.Leave", "", func() error { return c.Workspaces.Leave(ctx, wsID) }) // the owner cannot leave
 	either("Workspaces.Delete", func() error { return c.Workspaces.Delete(ctx, wsID) })

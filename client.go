@@ -43,7 +43,7 @@ import (
 const (
 	// Version is the version of this SDK. It is part of the default
 	// User-Agent header.
-	Version = "4.0.0"
+	Version = "4.1.0"
 	// DefaultBaseURL is the address of the Square Cloud API. Use
 	// [WithBaseURL] to send requests somewhere else, such as a proxy or a
 	// test server.
@@ -59,11 +59,11 @@ const (
 	realtimeRetries = 3
 	// heldFloor is the least timeout of the calls the API holds for up to
 	// 95s: start, stop and restart, database create, snapshot create and
-	// restore.
+	// restore, and the database credentials reset (a certificate reset waits
+	// up to 30s for the database to restart). AI.Chat and AI.Decide get it
+	// too: the gateway gives the whole request one 90s deadline and answers
+	// 503 server_overloaded past it.
 	heldFloor = 2 * time.Minute
-	// aiFloor is the least timeout of AI.Chat: the gateway gives the whole
-	// request one 90s deadline and answers 503 server_overloaded past it.
-	aiFloor = 2 * time.Minute
 
 	msgZipTooLarge  = "The file is larger than the 100 MB upload limit. Leave dependency folders and build output out of the zip, or upload a smaller file."
 	msgFileTooLarge = "The content is larger than the 10 MB file write limit, so it was not sent. Upload larger files with Apps.Commit."
@@ -82,13 +82,13 @@ type Client struct {
 	// Service reports the status of the platform. It works without an API
 	// key.
 	Service ServiceAPI
-	// AI sends chat requests to the Square Cloud AI.
+	// AI sends chat and decision requests to the Square Cloud AI.
 	AI AIAPI
 	// Apps deploys and controls applications.
 	Apps AppsAPI
 	// Databases creates and controls databases.
 	Databases DatabasesAPI
-	// Workspaces shares applications with other accounts.
+	// Workspaces shares applications and databases with other accounts.
 	Workspaces WorkspacesAPI
 
 	hc         *http.Client
@@ -136,7 +136,8 @@ func WithMaxRetries(n int) Option { return func(c *Client) { c.maxRetries = max(
 //
 // Calls that the API can hold open get at least 2 minutes. They are Start,
 // Stop and Restart of applications and databases, [DatabasesAPI.Create],
-// snapshot Create and Restore, and [AIAPI.Chat]. Uploads,
+// [DatabasesAPI.ResetCredentials], snapshot Create and Restore,
+// [AIAPI.Chat] and [AIAPI.Decide]. Uploads,
 // [AppFilesAPI.Write] with more than 1 MiB of content, and
 // [Client.DownloadSnapshot] have no time limit, so only the context stops
 // them. [AppsAPI.Realtime] applies the timeout only until the stream opens.
@@ -176,7 +177,7 @@ func New(apiKey string, opts ...Option) *Client {
 		Deploys:   AppDeploysAPI{c},
 	}
 	c.Databases = DatabasesAPI{c: c, Snapshots: SnapshotsAPI{c, "/databases/"}}
-	c.Workspaces = WorkspacesAPI{c: c, Members: WorkspaceMembersAPI{c}, Apps: WorkspaceAppsAPI{c}}
+	c.Workspaces = WorkspacesAPI{c: c, Members: WorkspaceMembersAPI{c}, Apps: WorkspaceAppsAPI{c}, Databases: WorkspaceDatabasesAPI{c}}
 	return c
 }
 
@@ -200,10 +201,10 @@ func New(apiKey string, opts ...Option) *Client {
 // body is not valid JSON. A successful response whose body reports an error
 // is returned as an error too, except a 202, which only means that the work
 // is still running (see [SnapshotCreated] and [SnapshotRestored]). Errors
-// from [AIAPI.Chat] follow the OpenAI format, so their Code is a lowercase
-// OpenAI code such as "rate_limit_exceeded", or the error type when the code
-// is missing. An API key that is unknown, revoked or expired gets 401
-// ACCESS_DENIED.
+// from [AIAPI.Chat] and [AIAPI.Decide] follow the OpenAI format, so their
+// Code is a lowercase OpenAI code such as "rate_limit_exceeded", or the error
+// type when the code is missing. An API key that is unknown, revoked or
+// expired gets 401 ACCESS_DENIED.
 //
 // When you cancel the context, errors.Is(err, context.Canceled) reports
 // true. When the context deadline or the client timeout passes first, Code is
@@ -212,17 +213,15 @@ func New(apiKey string, opts ...Option) *Client {
 // The SDK repeats a call only when that is safe, up to the count set with
 // [WithMaxRetries], and waits longer before each new attempt, up to 8
 // seconds. It repeats network errors on GET requests. It repeats 503
-// UPLOAD_BUSY and ANALYTICS_BUSY on any request, because the API refused
-// those before doing any work. It repeats 503 DATABASE_UNAVAILABLE only on
-// GET requests, because on other methods the change may already have
-// started. You can repeat an idempotent call yourself, such as
-// [AppEnvsAPI.Replace], [AppFilesAPI.Write] or a Delete. An upload is
-// repeated only when its reader can be read again, such as an [*os.File].
+// ANALYTICS_BUSY on any request, because the API refused it before doing any
+// work. It repeats 503 DATABASE_UNAVAILABLE only on GET requests, because on
+// other methods the change may already have started. You can repeat an
+// idempotent call yourself, such as [AppEnvsAPI.Replace], [AppFilesAPI.Write]
+// or a Delete.
 //
 // A 429 is never repeated. RATE_LIMITED can block the account, API key or IP
 // address for about 30 minutes, and KEEP_CALM is the limit of a single
-// operation.
-// When Status is 429, wait before you try again.
+// operation. When Status is 429, wait before you try again.
 //
 // Some mistakes in the arguments return a plain error instead of an
 // APIError. They are a nil upload reader, a snapshot URL or base URL that
@@ -267,8 +266,10 @@ func (e *APIError) Error() string {
 // context error. It returns nil when there is none.
 func (e *APIError) Unwrap() error { return e.err }
 
-// netError is a failure with no complete response; the cause is the message.
-func netError(code, method, path string, err error) *APIError {
+// netError is a failure with no complete response, classified by netCode;
+// the cause is the message.
+func netError(method, path string, err error) *APIError {
+	code, _ := netCode(err)
 	return &APIError{Code: code, Message: err.Error(), Method: method, Path: path, err: err}
 }
 
@@ -350,8 +351,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		// Read inside the retry loop: a GET whose body breaks off is retried.
 		defer closeBody(res.Body)
 		if data, err = io.ReadAll(res.Body); err != nil {
-			code, _ := netCode(err)
-			return netError(code, method, res.Request.URL.EscapedPath(), err)
+			return netError(method, res.Request.URL.EscapedPath(), err)
 		}
 		return nil
 	})
@@ -387,16 +387,9 @@ func (c *Client) sendRetry(ctx context.Context, method string, replayable bool, 
 			return nil, err
 		}
 		if !wait(ctx, backoff(attempt)) {
-			return nil, ctxError(ctx, method, req.URL.EscapedPath())
+			return nil, netError(method, req.URL.EscapedPath(), ctx.Err())
 		}
 	}
-}
-
-// ctxError is the error of a ctx that ended while no request was in flight,
-// classified like one that ends mid-request.
-func ctxError(ctx context.Context, method, path string) *APIError {
-	code, _ := netCode(ctx.Err())
-	return netError(code, method, path, ctx.Err())
 }
 
 // localError is a check that failed before anything was sent. Path matches
@@ -442,14 +435,13 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body io.Re
 func (c *Client) send(req *http.Request) (*http.Response, error) {
 	res, err := c.hc.Do(req)
 	if err != nil {
-		code, _ := netCode(err)
 		// Keep only the cause: *url.Error prints the full URL, and a presigned
 		// snapshot URL is a bearer credential.
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, netError(code, req.Method, req.URL.EscapedPath(), err)
+		return nil, netError(req.Method, req.URL.EscapedPath(), err)
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		defer closeBody(res.Body)
@@ -556,7 +548,7 @@ func retryable(method string, e *APIError) bool {
 		return e.Code == CodeNetworkError && method == http.MethodGet
 	case e.Status != http.StatusServiceUnavailable:
 		return false // 429 included: RATE_LIMITED can be a 30-minute block
-	case e.Code == CodeUploadBusy, e.Code == CodeAnalyticsBusy:
+	case e.Code == CodeAnalyticsBusy:
 		return true // rejected before any processing
 	case e.Code == CodeDatabaseUnavailable:
 		return method == http.MethodGet
@@ -673,7 +665,8 @@ func (c *capped) Read(p []byte) (int, error) {
 
 // DownloadSnapshot writes the snapshot archive at link to w as it arrives,
 // without holding it in memory. Pass the URL field of a [Snapshot] or a
-// [SnapshotCreated]. Those links stop working 1 hour after they are issued.
+// [SnapshotCreated]. Those links stop working 1 hour after they are issued,
+// and a listed link can have only about 15 minutes left.
 //
 // Your API key is not sent with the download, and the link never appears in a
 // returned error, because the link itself grants access to the archive. Only
@@ -694,8 +687,8 @@ func (c *Client) DownloadSnapshot(ctx context.Context, link string, w io.Writer)
 	}
 	defer res.Body.Close()
 	if _, err = io.Copy(w, res.Body); err != nil {
-		if code, ok := netCode(err); ok { // a writer error is returned as is
-			return netError(code, http.MethodGet, res.Request.URL.EscapedPath(), err)
+		if _, ok := netCode(err); ok { // a writer error is returned as is
+			return netError(http.MethodGet, res.Request.URL.EscapedPath(), err)
 		}
 	}
 	return err

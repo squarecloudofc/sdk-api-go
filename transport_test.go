@@ -398,9 +398,15 @@ func TestRetryPolicy(t *testing.T) {
 			t.Fatal(n.Load(), err)
 		}
 	})
-	t.Run("503 UPLOAD_BUSY is retried on any method", func(t *testing.T) {
-		c, n := retryServer(t, busy(CodeUploadBusy))
-		if err := c.Apps.Files.Write(ctx, "app1", "/a", []byte("a")); asAPIError(t, err).Code != CodeUploadBusy || n.Load() != 3 {
+	t.Run("503 ANALYTICS_BUSY is retried on any method", func(t *testing.T) {
+		c, n := retryServer(t, busy(CodeAnalyticsBusy))
+		if err := c.Apps.Files.Write(ctx, "app1", "/a", []byte("a")); asAPIError(t, err).Code != CodeAnalyticsBusy || n.Load() != 3 {
+			t.Fatal(n.Load(), err)
+		}
+	})
+	t.Run("503 UPLOAD_BUSY is no longer retried", func(t *testing.T) {
+		c, n := retryServer(t, busy("UPLOAD_BUSY"))
+		if err := c.Apps.Commit(ctx, "app1", strings.NewReader("ZIP"), "", ""); asAPIError(t, err).Code != "UPLOAD_BUSY" || n.Load() != 1 {
 			t.Fatal(n.Load(), err)
 		}
 	})
@@ -474,7 +480,7 @@ func TestRetryPolicy(t *testing.T) {
 			t.Fatal(n.Load(), err)
 		}
 	})
-	t.Run("503 UPLOAD_BUSY re-sends a seekable zip", func(t *testing.T) {
+	t.Run("a retried upload re-sends a seekable zip", func(t *testing.T) {
 		var bodies []string
 		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 			f, _, err := r.FormFile("file")
@@ -485,7 +491,7 @@ func TestRetryPolicy(t *testing.T) {
 			b, _ := io.ReadAll(f)
 			bodies = append(bodies, string(b))
 			if len(bodies) == 1 {
-				busy(CodeUploadBusy)(0, w)
+				busy(CodeAnalyticsBusy)(0, w)
 				return
 			}
 			_, _ = io.WriteString(w, `{"status":"success"}`)
@@ -497,10 +503,10 @@ func TestRetryPolicy(t *testing.T) {
 			t.Fatal(bodies)
 		}
 	})
-	t.Run("503 UPLOAD_BUSY with a one-shot reader is not retried", func(t *testing.T) {
-		c, n := retryServer(t, busy(CodeUploadBusy))
+	t.Run("an upload with a one-shot reader is not retried", func(t *testing.T) {
+		c, n := retryServer(t, busy(CodeAnalyticsBusy))
 		err := c.Apps.Commit(ctx, "app1", io.MultiReader(strings.NewReader("ZIP")), "", "")
-		if e := asAPIError(t, err); e.Code != CodeUploadBusy || n.Load() != 1 {
+		if e := asAPIError(t, err); e.Code != CodeAnalyticsBusy || n.Load() != 1 {
 			t.Fatal(n.Load(), err)
 		}
 	})
@@ -541,13 +547,11 @@ func TestTimeoutFloors(t *testing.T) {
 	}{
 		{nil, 0, 30 * time.Second},
 		{nil, heldFloor, 2 * time.Minute},
-		{nil, aiFloor, 2 * time.Minute},
-		{[]Option{WithTimeout(5 * time.Second)}, aiFloor, 2 * time.Minute},
 		{[]Option{WithTimeout(5 * time.Second)}, heldFloor, 2 * time.Minute},
-		{[]Option{WithTimeout(15 * time.Minute)}, aiFloor, 15 * time.Minute},
+		{[]Option{WithTimeout(15 * time.Minute)}, heldFloor, 15 * time.Minute},
 		{[]Option{WithTimeout(0)}, 0, 0},
-		{[]Option{WithTimeout(0)}, heldFloor, 0}, // a disabled timeout disables the floors
-		{[]Option{WithTimeout(-time.Second)}, aiFloor, 0},
+		{[]Option{WithTimeout(0)}, heldFloor, 0}, // a disabled timeout disables the floor
+		{[]Option{WithTimeout(-time.Second)}, heldFloor, 0},
 	} {
 		if got := deadline(New("k", tc.opts...), tc.floor); got != tc.want {
 			t.Errorf("%d options, floor %v: deadline in %v, want %v", len(tc.opts), tc.floor, got, tc.want)
@@ -640,7 +644,9 @@ func TestTimeouts(t *testing.T) {
 			"Databases.Start":   func() error { return c.Databases.Start(ctx, "db1") },
 			"Databases.Stop":    func() error { return c.Databases.Stop(ctx, "db1") },
 			"Snapshots.Restore": func() error { _, err := c.Databases.Snapshots.Restore(ctx, "db1", "n", "v"); return err },
+			"ResetCredentials":  func() error { _, err := c.Databases.ResetCredentials(ctx, "db1", ResetCertificate); return err },
 			"AI.Chat":           func() error { _, err := c.AI.Chat(ctx, ChatRequest{}); return err },
+			"AI.Decide":         func() error { _, err := c.AI.Decide(ctx, DecisionRequest{}); return err },
 		} {
 			if err := f(); err != nil {
 				t.Fatal(name, err)
@@ -686,7 +692,7 @@ func TestTimeouts(t *testing.T) {
 		old := retryBase
 		retryBase = time.Hour
 		t.Cleanup(func() { retryBase = old })
-		c, _ := retryServer(t, busy(CodeUploadBusy))
+		c, _ := retryServer(t, busy(CodeAnalyticsBusy))
 		ctx, cancel := context.WithCancel(context.Background())
 		time.AfterFunc(20*time.Millisecond, cancel)
 		if err := c.Apps.Commit(ctx, "app1", strings.NewReader("x"), "", ""); !errors.Is(err, context.Canceled) {

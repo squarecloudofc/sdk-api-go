@@ -31,20 +31,33 @@ const (
 	// Deprecated: The API no longer sends it. Applications with less than
 	// 512 MB now get a metrics point every 10 minutes.
 	CodeMetricsNotSupported = "METRICS_NOT_SUPPORTED"
+	// CodeUploadBusy was the 503 answer to an upload that the API refused
+	// before doing any work.
+	//
+	// Deprecated: The API no longer sends it, and the SDK no longer retries
+	// it.
+	CodeUploadBusy = "UPLOAD_BUSY"
+	// CodeStorageUploadFailed was the 400 answer to an upload that could not
+	// be stored.
+	//
+	// Deprecated: The API no longer sends it.
+	CodeStorageUploadFailed = "STORAGE_UPLOAD_FAILED"
 )
 
 // Codes that the API sends, one for every error code its calls document.
 // Compare [APIError.Code] with them. The API can add codes at any time, so
 // handle a code you do not know by its HTTP status. Errors from [AIAPI.Chat]
-// use lowercase OpenAI codes instead, such as "access_denied",
-// "rate_limit_exceeded" and "server_overloaded", which Code holds as they
-// are.
+// and [AIAPI.Decide] use lowercase OpenAI codes instead, such as
+// "access_denied", "rate_limit_exceeded" and "server_overloaded", which Code
+// holds as they are.
 const (
 	// CodeAccessDenied comes with 401 when the API key is missing, unknown,
 	// revoked or expired.
 	CodeAccessDenied = "ACCESS_DENIED"
 	// CodeActionFailed comes with 409 when Start, Stop or Restart could not
-	// complete the action.
+	// complete the action. It comes with 503 when the server did not hear back
+	// in time, in which case the action may still have run, so check the
+	// status before you try again.
 	CodeActionFailed           = "ACTION_FAILED"
 	CodeAIDailyLimitReached    = "AI_DAILY_LIMIT_REACHED"
 	CodeAIMaxConcurrentStreams = "AI_MAX_CONCURRENT_STREAMS"
@@ -75,10 +88,17 @@ const (
 	CodeContainerNetworkConflict       = "CONTAINER_NETWORK_CONFLICT"
 	CodeContainerNotFound              = "CONTAINER_NOT_FOUND"
 	CodeContainerTemporarilySuspended  = "CONTAINER_TEMPORARILY_SUSPENDED"
-	CodeDailySnapshotsLimitReached     = "DAILY_SNAPSHOTS_LIMIT_REACHED"
-	CodeDatabaseCreationFailed         = "DATABASE_CREATION_FAILED"
-	CodeDatabaseNotFound               = "DATABASE_NOT_FOUND"
-	CodeDatabaseNotRunning             = "DATABASE_NOT_RUNNING"
+	// CodeDailyRestoresLimitReached comes with 429 when you have used the
+	// restores of the day, which your plan sets for applications and
+	// databases together. Trying again is useless until the 24-hour window
+	// moves on.
+	CodeDailyRestoresLimitReached  = "DAILY_RESTORES_LIMIT_REACHED"
+	CodeDailySnapshotsLimitReached = "DAILY_SNAPSHOTS_LIMIT_REACHED"
+	CodeDatabasesLimitReached      = "DATABASES_LIMIT_REACHED"
+	CodeDatabaseAlreadyInWorkspace = "DATABASE_ALREADY_IN_WORKSPACE"
+	CodeDatabaseCreationFailed     = "DATABASE_CREATION_FAILED"
+	CodeDatabaseNotFound           = "DATABASE_NOT_FOUND"
+	CodeDatabaseNotRunning         = "DATABASE_NOT_RUNNING"
 	// CodeDatabaseUnavailable comes with 503 when the API cannot serve the
 	// request for a moment. The SDK retries it on GET requests only. See
 	// [APIError].
@@ -91,7 +111,24 @@ const (
 	// variables was in progress. The SDK does not retry it.
 	CodeEnvBusy           = "ENV_BUSY"
 	CodeEnvContentTooLong = "ENV_CONTENT_TOO_LONG"
-	CodeEnvNameTooLong    = "ENV_NAME_TOO_LONG"
+	// CodeEnvFileUnparseable comes with 409 from [AppEnvsAPI.Set] and
+	// [AppEnvsAPI.Delete] when the application's .env file cannot be read,
+	// such as a value with an unclosed quote. [AppEnvsAPI.Replace] rewrites
+	// the file and fixes it.
+	CodeEnvFileUnparseable = "ENV_FILE_UNPARSEABLE"
+	CodeEnvNameTooLong     = "ENV_NAME_TOO_LONG"
+	// CodeExplorerBusy and the other CodeExplorer codes are sent only to the
+	// database explorer of the Square Cloud dashboard, never in answer to the
+	// calls of this SDK. They are listed so that every documented code has a
+	// constant.
+	CodeExplorerBusy         = "EXPLORER_BUSY"
+	CodeExplorerFailed       = "EXPLORER_FAILED"
+	CodeExplorerInvalidInput = "EXPLORER_INVALID_INPUT"
+	CodeExplorerNotFound     = "EXPLORER_NOT_FOUND"
+	CodeExplorerNoPrimaryKey = "EXPLORER_NO_PRIMARY_KEY"
+	CodeExplorerRowNotFound  = "EXPLORER_ROW_NOT_FOUND"
+	CodeExplorerTimeout      = "EXPLORER_TIMEOUT"
+	CodeExplorerUnsupported  = "EXPLORER_UNSUPPORTED"
 	// CodeFailedToFetch comes with 502 when GitHub did not confirm the branch
 	// in [AppDeploysAPI.LinkGithubApp]. It is safe to try again.
 	CodeFailedToFetch = "FAILED_TO_FETCH"
@@ -111,11 +148,13 @@ const (
 	CodeInsufficientMemory     = "INSUFFICIENT_MEMORY"
 	CodeInternalServerError    = "INTERNAL_SERVER_ERROR"
 	CodeInvalidAccessToken     = "INVALID_ACCESS_TOKEN"
+	CodeInvalidAppIDs          = "INVALID_APP_IDS"
 	CodeInvalidAutorestart     = "INVALID_AUTORESTART"
 	CodeInvalidBranchLength    = "INVALID_BRANCH_LENGTH"
 	CodeInvalidCode            = "INVALID_CODE"
 	CodeInvalidContent         = "INVALID_CONTENT"
 	CodeInvalidContentType     = "INVALID_CONTENT_TYPE"
+	CodeInvalidDatabaseIDs     = "INVALID_DATABASE_IDS"
 	CodeInvalidDatabaseType    = "INVALID_DATABASE_TYPE"
 	CodeInvalidDatabaseVersion = "INVALID_DATABASE_VERSION"
 	CodeInvalidDescription     = "INVALID_DESCRIPTION"
@@ -123,10 +162,12 @@ const (
 	CodeInvalidDomain          = "INVALID_DOMAIN"
 	CodeInvalidEncoding        = "INVALID_ENCODING"
 	CodeInvalidEnvContent      = "INVALID_ENV_CONTENT"
+	CodeInvalidExpiresAt       = "INVALID_EXPIRES_AT"
 	CodeInvalidFile            = "INVALID_FILE"
 	CodeInvalidFilename        = "INVALID_FILENAME"
 	CodeInvalidFilter          = "INVALID_FILTER"
 	CodeInvalidGroup           = "INVALID_GROUP"
+	CodeInvalidIcon            = "INVALID_ICON"
 	// CodeInvalidID comes with 400 from the API for a malformed id. The SDK
 	// also returns it with Status 0, without sending anything, when an id is
 	// empty, "." or "..".
@@ -155,16 +196,26 @@ const (
 	CodeMissingRequiredFields    = "MISSING_REQUIRED_FIELDS"
 	CodeMissingScope             = "MISSING_SCOPE"
 	CodeNoCustomDomain           = "NO_CUSTOM_DOMAIN"
+	CodeNoDomain                 = "NO_DOMAIN"
 	CodeNoUpdateData             = "NO_UPDATE_DATA"
-	CodePayloadTooLarge          = "PAYLOAD_TOO_LARGE"
-	CodePermissionDenied         = "PERMISSION_DENIED"
-	CodePurgeCacheFailed         = "PURGE_CACHE_FAILED"
+	CodeNotAWebsite              = "NOT_A_WEBSITE"
+	CodeOutboundFailed           = "OUTBOUND_FAILED"
+	// CodeOutboundUnavailable comes with 409 from [AppNetworkAPI.Outbound]
+	// when outbound connections are not recorded where the application runs.
+	CodeOutboundUnavailable = "OUTBOUND_UNAVAILABLE"
+	CodePayloadTooLarge     = "PAYLOAD_TOO_LARGE"
+	CodePermissionDenied    = "PERMISSION_DENIED"
+	CodePurgeCacheFailed    = "PURGE_CACHE_FAILED"
 	// CodeRateLimited comes with 429 when the account, API key or IP address
 	// went over its rate limit, which can block it for about 30 minutes. It
 	// also limits the network calls and [AccountAPI.Snapshots]. The SDK never
 	// retries it.
-	CodeRateLimited                       = "RATE_LIMITED"
-	CodeReadFailed                        = "READ_FAILED"
+	CodeRateLimited = "RATE_LIMITED"
+	CodeReadFailed  = "READ_FAILED"
+	// CodeReauthRequired is sent only to dashboard sessions that must sign in
+	// again, never to an API key. It is listed so that every documented code
+	// has a constant.
+	CodeReauthRequired                    = "REAUTH_REQUIRED"
 	CodeRealtimeMaxConnections            = "REALTIME_MAX_CONNECTIONS"
 	CodeRealtimeMaxConnectionsApp         = "REALTIME_MAX_CONNECTIONS_APP"
 	CodeRenameFailed                      = "RENAME_FAILED"
@@ -182,9 +233,13 @@ const (
 	// into the application or database. The SDK does not retry it.
 	CodeRestoreInProgress  = "RESTORE_IN_PROGRESS"
 	CodeRestoreInterrupted = "RESTORE_INTERRUPTED"
-	CodeRouteNotFound      = "ROUTE_NOT_FOUND"
-	CodeSaveFailed         = "SAVE_FAILED"
-	CodeScopeNotGrantable  = "SCOPE_NOT_GRANTABLE"
+	// CodeRetrospectiveNotFound is sent only by the Square Cloud dashboard,
+	// never in answer to the calls of this SDK. It is listed so that every
+	// documented code has a constant.
+	CodeRetrospectiveNotFound = "RETROSPECTIVE_NOT_FOUND"
+	CodeRouteNotFound         = "ROUTE_NOT_FOUND"
+	CodeSaveFailed            = "SAVE_FAILED"
+	CodeScopeNotGrantable     = "SCOPE_NOT_GRANTABLE"
 	// CodeSnapshotsUnavailable comes with 503 when snapshot storage cannot
 	// answer a listing. The SDK does not retry it.
 	CodeSnapshotsUnavailable     = "SNAPSHOTS_UNAVAILABLE"
@@ -203,16 +258,18 @@ const (
 	// reports it as [SnapshotRestored.Pending].
 	CodeSnapshotRestoreProcessing = "SNAPSHOT_RESTORE_PROCESSING"
 	CodeStaticAppEnvNotSupported  = "STATIC_APP_ENV_NOT_SUPPORTED"
-	CodeStorageUploadFailed       = "STORAGE_UPLOAD_FAILED"
-	CodeTooManyEnvVars            = "TOO_MANY_ENV_VARS"
-	CodeUnableToFetchAnalytics    = "UNABLE_TO_FETCH_ANALYTICS"
-	CodeUnableToFetchErrors       = "UNABLE_TO_FETCH_ERRORS"
-	CodeUnableToFetchPerformance  = "UNABLE_TO_FETCH_PERFORMANCE"
-	CodeUpgradeRequired           = "UPGRADE_REQUIRED"
-	CodeUploadAborted             = "UPLOAD_ABORTED"
-	// CodeUploadBusy comes with 503 when the API refused an upload before
-	// doing any work. The SDK retries it.
-	CodeUploadBusy              = "UPLOAD_BUSY"
+	// CodeSubdomainRequired comes with 400 from [AppFilesAPI.Write] when the
+	// configuration file of a website has no SUBDOMAIN.
+	CodeSubdomainRequired        = "SUBDOMAIN_REQUIRED"
+	CodeTooManyEnvVars           = "TOO_MANY_ENV_VARS"
+	CodeUnableToFetchAnalytics   = "UNABLE_TO_FETCH_ANALYTICS"
+	CodeUnableToFetchErrors      = "UNABLE_TO_FETCH_ERRORS"
+	CodeUnableToFetchPerformance = "UNABLE_TO_FETCH_PERFORMANCE"
+	// CodeUpgradeInProgress comes with 409 while the database engine is being
+	// upgraded. Try again when the upgrade ends.
+	CodeUpgradeInProgress       = "UPGRADE_IN_PROGRESS"
+	CodeUpgradeRequired         = "UPGRADE_REQUIRED"
+	CodeUploadAborted           = "UPLOAD_ABORTED"
 	CodeUploadFailed            = "UPLOAD_FAILED"
 	CodeValidationFailed        = "VALIDATION_FAILED"
 	CodeValidationTimeout       = "VALIDATION_TIMEOUT"

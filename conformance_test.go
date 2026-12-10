@@ -31,7 +31,7 @@ import (
 // unknown fields, and every 4xx/5xx example must come back as *APIError with
 // the example's status and code.
 
-const specVersion, specOps = "14.54.0", 69
+const specVersion, specOps, specCodes = "14.82.8", 74, 163
 
 // Out of SDK scope: codegen and GitHub's webhook.
 var notSDK = map[string]bool{"GET /v2/openapi.json": true, "POST /v2/git/webhook/{webhook}": true}
@@ -57,14 +57,23 @@ func matches(s *schema, v any) bool {
 	if len(s.Enum) > 0 && !slices.Contains(s.Enum, v) {
 		return false
 	}
-	is := func(typ string) bool { return s.Type == nil || s.Type == typ }
+	// type is absent, one name, or a list of names such as ["object", "null"].
+	is := func(typ string) bool {
+		switch t := s.Type.(type) {
+		case nil:
+			return true
+		case []any:
+			return slices.Contains(t, any(typ))
+		}
+		return s.Type == typ
+	}
 	switch x := v.(type) {
 	case string:
 		return is("string")
 	case bool:
 		return is("boolean")
 	case float64:
-		return is("number") || (s.Type == "integer" && x == math.Trunc(x))
+		return is("number") || (is("integer") && x == math.Trunc(x))
 	case []any:
 		for _, e := range x {
 			if !matches(s.Items, e) {
@@ -80,7 +89,7 @@ func matches(s *schema, v any) bool {
 		}
 		return is("object")
 	}
-	return s.Type == nil // null
+	return is("null")
 }
 
 type example struct {
@@ -257,11 +266,19 @@ func confCases() []confCase {
 			return v(c.Account.Snapshots(ctx, SnapshotScopeDatabases))
 		}},
 		{name: "Service.Status", call: func(ctx context.Context, c *Client) (any, error) { return v(c.Service.Status(ctx)) }},
-		{name: "AI.Chat", b: `{"messages":[{"role":"user","content":"hi"}],"tool_choice":"auto","max_tokens":10,"max_completion_tokens":20,"temperature":0.2}`,
+		{name: "AI.Chat", b: `{"messages":[{"role":"user","content":"hi"},{"role":"user","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}],` +
+			`"tool_choice":"auto","max_tokens":10,"max_completion_tokens":20,"temperature":0.2,"stop":["END"],"reasoning_effort":"low"}`,
 			call: func(ctx context.Context, c *Client) (any, error) {
 				temp := 0.2
-				return v(c.AI.Chat(ctx, ChatRequest{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, MaxTokens: 10, MaxCompletionTokens: 20,
-					Temperature: &temp, ToolChoice: "auto"}))
+				return v(c.AI.Chat(ctx, ChatRequest{Messages: []ChatMessage{{Role: "user", Content: "hi"}, {Role: "user", ContentParts: []string{"a", "b"}}},
+					MaxTokens: 10, MaxCompletionTokens: 20, Temperature: &temp, ToolChoice: "auto", Stop: []string{"END"}, ReasoningEffort: "low"}))
+			}},
+		{name: "AI.Decide", b: `{"state":"The checkout page fails","questions":{"is_bug":{"type":"noul"},"team":{"type":"choice","criteria":{"payments":"Billing"}}}}`,
+			call: func(ctx context.Context, c *Client) (any, error) {
+				return v(c.AI.Decide(ctx, DecisionRequest{State: "The checkout page fails", Questions: map[string]DecisionQuestion{
+					"is_bug": {Type: "noul"},
+					"team":   {Type: "choice", Criteria: map[string]string{"payments": "Billing"}},
+				}}))
 			}},
 		{name: "Apps.Create", call: func(ctx context.Context, c *Client) (any, error) { return v(c.Apps.Create(ctx, zip())) }},
 		{name: "Apps.Commit", q: "path=src", call: func(ctx context.Context, c *Client) (any, error) {
@@ -369,6 +386,7 @@ func confCases() []confCase {
 			return nil, c.Apps.Network.SetDomain(ctx, id, "example.com")
 		}},
 		{name: "Apps.Network.PurgeCache", call: func(ctx context.Context, c *Client) (any, error) { return nil, c.Apps.Network.PurgeCache(ctx, id) }},
+		{name: "Apps.Network.Outbound", call: func(ctx context.Context, c *Client) (any, error) { return v(c.Apps.Network.Outbound(ctx, id)) }},
 		{name: "Databases.Create", b: `{"name":"db","memory":512,"type":"mongo","version":"8"}`, call: func(ctx context.Context, c *Client) (any, error) {
 			return v(c.Databases.Create(ctx, DatabaseCreate{Name: "db", Memory: 512, Type: DatabaseMongo, Version: "8"}))
 		}},
@@ -384,6 +402,9 @@ func confCases() []confCase {
 			return v(c.Databases.StatusRaw(ctx, id))
 		}},
 		{name: "Databases.StatusAll", call: func(ctx context.Context, c *Client) (any, error) { return v(c.Databases.StatusAll(ctx)) }},
+		{name: "Databases.StatusAllIn", q: "workspaceId=0123456789ab4def8123456789abcdef", call: func(ctx context.Context, c *Client) (any, error) {
+			return v(c.Databases.StatusAllIn(ctx, "0123456789ab4def8123456789abcdef"))
+		}},
 		{name: "Databases.Metrics", q: "range=7d", call: func(ctx context.Context, c *Client) (any, error) {
 			return v(c.Databases.Metrics(ctx, id, "7d"))
 		}},
@@ -413,12 +434,23 @@ func confCases() []confCase {
 		{name: "Workspaces.Leave", b: `{"workspaceId":"a/b"}`, call: func(ctx context.Context, c *Client) (any, error) {
 			return nil, c.Workspaces.Leave(ctx, id)
 		}},
+		{name: "Workspaces.Update", b: `{"icon":null,"name":"Acme","workspaceId":"a/b"}`, call: func(ctx context.Context, c *Client) (any, error) {
+			return nil, c.Workspaces.Update(ctx, id, WorkspaceUpdate{Name: "Acme", ClearIcon: true})
+		}},
 		{name: "Workspaces.Members.Add", b: `{"code":"code1","group":"manager","workspaceId":"a/b"}`, call: func(ctx context.Context, c *Client) (any, error) {
 			return nil, c.Workspaces.Members.Add(ctx, id, "code1", GroupManager)
 		}},
+		{name: "Workspaces.Members.AddUntil", b: `{"code":"code1","expires_at":"2026-09-01T00:00:00Z","group":"maintain","workspaceId":"a/b"}`,
+			call: func(ctx context.Context, c *Client) (any, error) {
+				return nil, c.Workspaces.Members.AddUntil(ctx, id, "code1", GroupMaintain, t0)
+			}},
 		{name: "Workspaces.Members.Update", b: `{"group":"view","memberId":"u1","workspaceId":"a/b"}`, call: func(ctx context.Context, c *Client) (any, error) {
 			return nil, c.Workspaces.Members.Update(ctx, id, "u1", GroupView)
 		}},
+		{name: "Workspaces.Members.UpdateWith", b: `{"alerts":false,"expires_at":null,"memberId":"u1","workspaceId":"a/b"}`,
+			call: func(ctx context.Context, c *Client) (any, error) {
+				return nil, c.Workspaces.Members.UpdateWith(ctx, id, "u1", WorkspaceMemberUpdate{ClearExpiresAt: true, Alerts: new(bool)})
+			}},
 		{name: "Workspaces.Members.Remove", b: `{"memberId":"u1","workspaceId":"a/b"}`, call: func(ctx context.Context, c *Client) (any, error) {
 			return nil, c.Workspaces.Members.Remove(ctx, id, "u1")
 		}},
@@ -430,6 +462,15 @@ func confCases() []confCase {
 		}},
 		{name: "Workspaces.Apps.Remove", b: `{"appId":"a/b","workspaceId":"a/b"}`, call: func(ctx context.Context, c *Client) (any, error) {
 			return nil, c.Workspaces.Apps.Remove(ctx, id, id)
+		}},
+		{name: "Workspaces.Apps.AddMany", b: `{"appIds":["a1","a2"],"workspaceId":"a/b"}`, call: func(ctx context.Context, c *Client) (any, error) {
+			return nil, c.Workspaces.Apps.AddMany(ctx, id, "a1", "a2")
+		}},
+		{name: "Workspaces.Databases.Add", b: `{"databaseIds":["d1","d2"],"workspaceId":"a/b"}`, call: func(ctx context.Context, c *Client) (any, error) {
+			return nil, c.Workspaces.Databases.Add(ctx, id, "d1", "d2")
+		}},
+		{name: "Workspaces.Databases.Remove", b: `{"databaseId":"d1","workspaceId":"a/b"}`, call: func(ctx context.Context, c *Client) (any, error) {
+			return nil, c.Workspaces.Databases.Remove(ctx, id, "d1")
 		}},
 	}
 }
@@ -694,6 +735,57 @@ func TestSnapshotCreateEmptyResponse(t *testing.T) {
 	}
 }
 
+// The spec no longer requires Database.port: a workspace View or Manager
+// member gets the database without it, and Port decodes as 0.
+func TestDatabasePortAbsent(t *testing.T) {
+	b, err := os.ReadFile("spec/openapi.json")
+	var spec rawSpec
+	if err != nil || json.Unmarshal(b, &spec) != nil || slices.Contains(spec.Components.Schemas["Database"].Required, "port") {
+		t.Fatal("the spec requires Database.port", err)
+	}
+	c := testClient(t, reply(200, `{"status":"success","response":{"id":"d1","name":"db","owner":"u1","cluster":"example-cluster",`+
+		`"ram":512,"type":"redis","created_at":"2026-09-01T00:00:00.000Z"}}`))
+	db, err := c.Databases.Get(context.Background(), "d1-w1")
+	if err != nil || db.ID != "d1" || db.Port != 0 {
+		t.Fatalf("%+v %v", db, err)
+	}
+}
+
+// The optional fields of the new bodies: what is sent when a value is set,
+// cleared or left out (the case table pins one variant each).
+func TestOptionalBodies(t *testing.T) {
+	var got string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		_, _ = io.WriteString(w, `{"status":"success"}`)
+	})
+	ctx := context.Background()
+	on := true
+	later := time.Date(2026, 12, 31, 21, 0, 0, 0, time.FixedZone("BRT", -3*3600))
+	for _, tc := range []struct {
+		want string
+		call func() error
+	}{
+		{`{"icon":{"name":"rocket","color":"teal"},"workspaceId":"w"}`, func() error {
+			return c.Workspaces.Update(ctx, "w", WorkspaceUpdate{Icon: WorkspaceIcon{Name: "rocket", Color: "teal"}, ClearIcon: true})
+		}},
+		{`{"workspaceId":"w"}`, func() error { return c.Workspaces.Update(ctx, "w", WorkspaceUpdate{}) }},
+		{`{"alerts":true,"expires_at":"2027-01-01T00:00:00Z","group":"admin","memberId":"m","workspaceId":"w"}`, func() error {
+			return c.Workspaces.Members.UpdateWith(ctx, "w", "m", WorkspaceMemberUpdate{Group: GroupAdmin, ExpiresAt: later, ClearExpiresAt: true, Alerts: &on})
+		}},
+		{`{"memberId":"m","workspaceId":"w"}`, func() error { return c.Workspaces.Members.UpdateWith(ctx, "w", "m", WorkspaceMemberUpdate{}) }},
+		{`{"code":"c","group":"view","workspaceId":"w"}`, func() error { return c.Workspaces.Members.AddUntil(ctx, "w", "c", GroupView, time.Time{}) }},
+		{`{"databaseId":"d1","workspaceId":"w"}`, func() error { return c.Workspaces.Databases.Add(ctx, "w", "d1") }},
+		{`{"appId":"a1","workspaceId":"w"}`, func() error { return c.Workspaces.Apps.AddMany(ctx, "w", "a1") }},
+		{`{"appIds":[],"workspaceId":"w"}`, func() error { return c.Workspaces.Apps.AddMany(ctx, "w") }},
+	} {
+		if err := tc.call(); err != nil || got != tc.want {
+			t.Errorf("body %s, want %s (%v)", got, tc.want, err)
+		}
+	}
+}
+
 // The public surface is exactly the case table: every exported method of
 // every group (nested groups included), plus the DownloadSnapshot helper.
 func TestSurface(t *testing.T) {
@@ -747,11 +839,12 @@ func TestErrorCodeConstants(t *testing.T) {
 		have[string(m[1])] = true
 	}
 	enum := spec.Components.Schemas["ErrorCode"].Enum
-	if len(enum) == 0 {
-		t.Fatal("spec has no ErrorCode enum")
+	if len(enum) != specCodes {
+		t.Fatalf("spec ErrorCode has %d codes, want %d", len(enum), specCodes)
 	}
 	sdkOnly := map[string]bool{CodeNetworkError: true, CodeTimeout: true, CodeUnknown: true, CodeInvalidAPIKey: true,
-		CodeRateLimit: true, CodeRateLimitExceeded: true, CodeMetricsNotSupported: true} // the last three are deprecated
+		// Deprecated: the API no longer sends them.
+		CodeRateLimit: true, CodeRateLimitExceeded: true, CodeMetricsNotSupported: true, CodeUploadBusy: true, CodeStorageUploadFailed: true}
 	// Listed in the enum, but only an internal (non-public) route sends them.
 	internal := map[string]bool{"SUBDOMAIN_TAKEN": true, "DEPLOY_FAILED": true}
 	for _, c := range enum {

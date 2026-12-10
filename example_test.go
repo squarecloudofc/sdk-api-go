@@ -201,3 +201,26 @@ func ExampleAIAPI_Chat() {
 	}
 	fmt.Println(res.Choices[0].Message.Content)
 }
+
+func ExampleAIAPI_Decide() {
+	ctx := context.Background()
+	c := squarecloud.New(os.Getenv("SQUARECLOUD_API_KEY"))
+
+	res, err := c.AI.Decide(ctx, squarecloud.DecisionRequest{
+		State: "The checkout page shows a blank screen after I pay.",
+		Questions: map[string]squarecloud.DecisionQuestion{
+			"is_bug": {Type: "noul"},
+			"team": {Type: "choice", Criteria: map[string]string{
+				"payments": "Billing and checkout",
+				"frontend": "Pages and layout",
+			}},
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if bug := res.Answers["is_bug"]; bug.Noul != nil {
+		fmt.Printf("bug: %.0f%%\n", *bug.Noul*100)
+	}
+	fmt.Println("team:", res.Answers["team"].Choice)
+}
