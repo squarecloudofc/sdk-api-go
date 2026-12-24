@@ -1,10 +1,10 @@
-<div align="center">
-  <img alt="Square Cloud Banner" src="https://cdn.squarecloud.app/png/github-readme.png">
-</div>
+<p align="center">
+  <a href="https://docs.squarecloud.app/en/sdks/introduction"><img alt="Square Cloud SDK for Go" src="https://cdn.squarecloud.app/png/github/cover/sdk-go.png" width="100%"></a>
+</p>
 
-<h1 align="center">sdk-api-go</h1>
+<h1 align="center">Square Cloud SDK for Go</h1>
 
-<p align="center">The official Go SDK for the <a href="https://squarecloud.app" target="_blank">Square Cloud</a> API.</p>
+<p align="center"><code>github.com/squarecloudofc/sdk-api-go/v4</code> is the official Go client for <a href="https://squarecloud.app/en">Square Cloud</a>, the all-in-one cloud hosting platform. Deploy, control and monitor applications and databases from your own code.</p>
 
 <div align="center">
   <a href="https://pkg.go.dev/github.com/squarecloudofc/sdk-api-go/v4"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/squarecloudofc/sdk-api-go/v4.svg"></a>
@@ -17,9 +17,28 @@
 - Uploads and snapshot downloads **stream** without loading files into memory, and realtime logs and usage arrive through an **iterator** (`Next`).
 - **One error type**, `*APIError`, for every API, network and local failure.
 
+<table>
+<tr>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/cloud-dark.png"><img alt="A cloud that takes an upload" src="https://cdn.squarecloud.app/png/github/tile/cloud-light.png" width="100%"></picture><br><b>Deploy</b><br>Create an application from a zip and commit new files.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/controls-dark.png"><img alt="Three applications with start, stop and restart buttons" src="https://cdn.squarecloud.app/png/github/tile/controls-light.png" width="100%"></picture><br><b>Control</b><br>Start, stop, restart and read the status.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/streams-dark.png"><img alt="Lines of a live log" src="https://cdn.squarecloud.app/png/github/tile/streams-light.png" width="100%"></picture><br><b>Follow in real time</b><br>Logs and usage as they happen.</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/databases-dark.png"><img alt="A database cylinder" src="https://cdn.squarecloud.app/png/github/tile/databases-light.png" width="100%"></picture><br><b>Databases</b><br>PostgreSQL, MySQL, MongoDB and Redis.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/snapshots-dark.png"><img alt="Snapshots on a timeline" src="https://cdn.squarecloud.app/png/github/tile/snapshots-light.png" width="100%"></picture><br><b>Snapshots</b><br>Create, download and restore.</td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/tile/domains-dark.png"><img alt="An address bar with a padlock" src="https://cdn.squarecloud.app/png/github/tile/domains-light.png" width="100%"></picture><br><b>Domains and network</b><br>Custom domains, analytics and cache.</td>
+</tr>
+</table>
+
 [Documentation](https://docs.squarecloud.app/en/sdks/go/client) · [Releases](https://github.com/squarecloudofc/sdk-api-go/releases) · [Migration guide](MIGRATION.md)
 
+Other official SDKs: [JavaScript and TypeScript](https://github.com/squarecloudofc/sdk-api-js) · [Python](https://github.com/squarecloudofc/sdk-api-py) · [Blob Storage for JavaScript](https://github.com/squarecloudofc/sdk-blob-js). No code to write? Use the [CLI](https://github.com/squarecloudofc/cli), the [GitHub Action](https://github.com/squarecloudofc/github-action) or the [VS Code extension](https://github.com/squarecloudofc/vscode-extension).
+
+**On this page:** [Installation](#installation) · [API key](#api-key) · [Quick start](#quick-start) · [Configuration](#configuration) · [API](#api) · [Usage](#usage) · [Errors](#errors) · [Retries, timeouts and rate limits](#retries-timeouts-and-rate-limits) · [Development](#development)
+
 ## Installation
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/install-dark.png"><img alt="One command installs the SDK" src="https://cdn.squarecloud.app/png/github/band/install-light.png" width="100%"></picture></p>
 
 ```bash
 go get github.com/squarecloudofc/sdk-api-go/v4
@@ -29,9 +48,13 @@ The SDK needs Go 1.22 or newer.
 
 ## API key
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/key-dark.png"><img alt="An API key, its scopes and what it can reach" src="https://cdn.squarecloud.app/png/github/band/key-light.png" width="100%"></picture></p>
+
 Create an API key at [squarecloud.app/account/security](https://squarecloud.app/account/security). You can limit a key to some scopes, such as `apps:read` or `apps:deploy`, and to some applications or databases. A call outside those limits returns an `*APIError` with 403 `MISSING_SCOPE` or `RESOURCE_NOT_ALLOWED`, and listings return only the resources that the key can see.
 
 ## Quick start
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/quick-dark.png"><img alt="Your code calls the API and the application is online" src="https://cdn.squarecloud.app/png/github/band/quick-light.png" width="100%"></picture></p>
 
 ```go
 package main
@@ -97,6 +120,8 @@ The SDK never logs. To trace requests, wrap the `http.RoundTripper` of the clien
 
 ## API
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/api-dark.png"><img alt="Typed calls to every part of the platform" src="https://cdn.squarecloud.app/png/github/band/api-light.png" width="100%"></picture></p>
+
 Wherever a method takes an application id, you can pass the composite id `"<appId>-<workspaceId>"` instead. It acts on an application that another account shares with you through a workspace. Databases work the same way, with `"<databaseId>-<workspaceId>"`. Sharing calls (`Workspaces.Apps` and `Workspaces.Databases`) always take the plain id.
 
 | Group | Methods |
@@ -134,6 +159,8 @@ Wherever a method takes an application id, you can pass the composite id `"<appI
 
 ### Uploads
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/uploads-dark.png"><img alt="A zip goes up and the application is online" src="https://cdn.squarecloud.app/png/github/band/uploads-light.png" width="100%"></picture></p>
+
 `Apps.Create` and `Apps.Commit` take an `io.Reader` and stream it, so the file is never loaded into memory. A commit unpacks a `.zip` into `path`, where `""` is the application's root directory, and writes any other file to `path/<filename>`. The file name is the `filename` argument, or else the name of the `*os.File`, or else `app.zip` for a create and `commit.zip` for a commit. A zip over 100 MB fails with `FILE_TOO_LARGE`. When its size is known, as for an `*os.File`, nothing is sent. Otherwise the upload stops as soon as it passes 100 MB. Uploads have no time limit, so cancel `ctx` to stop one. An upload cut off before its end returns 400 `UPLOAD_ABORTED`, and a commit during maintenance returns 503 `CLUSTER_MAINTENANCE_TRY_LATER`, so try again in a few minutes.
 
 ```go
@@ -157,6 +184,8 @@ err = c.Apps.Commit(ctx, app.ID, patch, "src", "") // The file lands at src/main
 
 ### Files
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/files-dark.png"><img alt="Read, change and save the files of an application" src="https://cdn.squarecloud.app/png/github/band/files-light.png" width="100%"></picture></p>
+
 ```go
 data, err := c.Apps.Files.Read(ctx, appID, "/package.json")
 err = c.Apps.Files.Write(ctx, appID, "/logo.png", pngBytes)
@@ -166,6 +195,8 @@ err = c.Apps.Files.Move(ctx, appID, "/logo.png", "/assets/logo.png")
 `Read` and `Write` keep text and binary files intact, byte for byte, and empty content creates an empty file. `Write` fails with `FILE_TOO_LARGE` before sending content over 10 MB, so upload larger files with `Apps.Commit`. The API returns 400 `WRITE_FAILED` when it cannot write the file. Content over 1 MiB has no time limit, like an upload. `Read` returns 413 `FILE_TOO_LARGE` for a file over 10 MB, and 400 `READ_FAILED` for a file the server cannot read. Your account can have at most 4 reads in progress at once, and a fifth returns 429 `RATE_LIMITED`, the same code as the account rate limit. `Write` returns 400 `SUBDOMAIN_REQUIRED` for a website configuration file without `SUBDOMAIN`. A workspace Maintainer, or a lower role, does not see restricted files such as `.env`, and gets 403 `PERMISSION_DENIED` when moving or deleting a directory that holds one. `List` returns 404 `FILE_NOT_FOUND` for a missing directory and 403 `BLOCKED_PATH` for a protected one. Paths are at most 256 characters long.
 
 ### Snapshots
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/update-dark.png"><img alt="A snapshot, the new version and the application online again" src="https://cdn.squarecloud.app/png/github/band/update-light.png" width="100%"></picture></p>
 
 `Create` returns `Pending: true` while the snapshot is still being taken, which is not an error. The snapshot then appears in `List` on its own, usually within 2 minutes. Poll `List` and do not call `Create` again, because `Create` allows one call every 3 minutes and each call counts against your plan's daily snapshot quota.
 
@@ -223,6 +254,8 @@ Snapshot `Create` can also return 409 `RESTORE_IN_PROGRESS` and 503 `CLUSTER_MAI
 
 ### Realtime
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/realtime-dark.png"><img alt="Live logs and usage from the application" src="https://cdn.squarecloud.app/png/github/band/realtime-light.png" width="100%"></picture></p>
+
 ```go
 s, err := c.Apps.Realtime(ctx, appID)
 if err != nil {
@@ -249,6 +282,8 @@ Every event has `Event`, `Data`, which is the text the server sent, and `ID`. Wh
 
 ### GitHub deploys
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/github-dark.png"><img alt="A push on GitHub puts the new version online" src="https://cdn.squarecloud.app/png/github/band/github-light.png" width="100%"></picture></p>
+
 ```go
 // Deploy from a GitHub webhook. SetWebhook returns the URL to add on GitHub,
 // or "" after "@" removes the webhook.
@@ -265,6 +300,8 @@ err = c.Apps.Deploys.UnlinkGithubApp(ctx, appID)
 Linking needs the `apps:deploy` scope and a GitHub account connected to Square Cloud, or it returns 403 `GITHUB_NOT_CONNECTED`. Your GitHub account must have the Square Cloud GitHub App installed on the repository, or the call returns 403 `REPOSITORY_NOT_AVAILABLE`. It must also be able to write to the repository, or the call returns 403 `REPOSITORY_PERMISSION_REQUIRED`. A 502 `FAILED_TO_FETCH` means that GitHub did not confirm the branch, and it is safe to try again. When another application, of any account, already deploys from the same repository and branch, the call returns 409 `REPOSITORY_BRANCH_ALREADY_CONFIGURED`. Its `Message` names that application only when it is yours. To link a different repository, unlink first, or the call returns 400 `GIT_ALREADY_CONFIGURED`. Unlinking without a link returns 400 `GIT_NOT_CONFIGURED`. Linking and unlinking share a limit of 3 calls a minute. In a workspace, `Deploys.List` needs the Manager role or higher.
 
 ## Errors
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/errors-dark.png"><img alt="One error type, with its code and message" src="https://cdn.squarecloud.app/png/github/band/errors-light.png" width="100%"></picture></p>
 
 Every API, network and local failure is an `*APIError` with these fields:
 
@@ -296,6 +333,8 @@ if errors.As(err, &apiErr) && apiErr.Code == squarecloud.CodeMissingScope {
 - There is a `Code*` constant for every code that the API documents, checked against the spec in CI, and for the SDK's own codes. The API can add codes, so handle a code you do not know by its HTTP status.
 
 ## Retries, timeouts and rate limits
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/retries-dark.png"><img alt="A call that waits, tries again and works" src="https://cdn.squarecloud.app/png/github/band/retries-light.png" width="100%"></picture></p>
 
 - **Timeouts.** `WithTimeout`, 30 seconds by default, applies only when `ctx` has no deadline, and one limit covers every attempt of a call. Calls that the API can hold open get at least 2 minutes. They are `Start`, `Stop` and `Restart` of applications and databases, `Databases.Create`, `Databases.ResetCredentials`, whose certificate reset restarts the database, and snapshot `Create` and `Restore`. `AI.Chat` and `AI.Decide` also get at least 2 minutes. The AI answers within 90 seconds or returns 503 `server_overloaded`, which is safe to try again, but the SDK does not retry it. A longer timeout wins over the 2-minute minimum, and `WithTimeout(0)` turns every time limit off. Uploads, `Files.Write` over 1 MiB and `DownloadSnapshot` have no time limit, so cancel `ctx` to stop them. `Realtime` applies the timeout only until the stream opens.
 - **Retries.** The SDK repeats a call only when that is safe, up to `WithMaxRetries` times, 2 by default. It waits longer before each new attempt, starting below half a second and doubling up to 8 seconds, with some randomness. It repeats network errors on GET requests, including a response cut off midway, a realtime open, and a snapshot download that has not started. It repeats 503 `ANALYTICS_BUSY` on any request, because the API refused it before doing any work. It repeats 503 `DATABASE_UNAVAILABLE` only on GET requests, because on other methods the change may already have started. You can repeat an idempotent change yourself. The SDK never repeats a timeout or a 429. It does not repeat 503 `SNAPSHOTS_UNAVAILABLE`, for which the API asks you to wait about 30 seconds, or 503 `CLUSTER_MAINTENANCE_TRY_LATER`, which lasts minutes. It does not repeat a 409 from a busy resource either, such as `RESTORE_IN_PROGRESS`, `SNAPSHOT_IN_PROGRESS` or `ENV_BUSY`. You decide when to try those again.
@@ -332,3 +371,7 @@ Contributors:
 
 - João Otávio Stivi ([@JoaoOtavioS](https://github.com/JoaoOtavioS))
 - Richard Martins ([@richaardev](https://github.com/richaardev))
+
+<p align="center">
+  <a href="https://squarecloud.app/en/signup"><img alt="Square Cloud: all-in-one cloud hosting. Applications, databases, storage, network and AI in one place" src="https://cdn.squarecloud.app/png/github/cover/footer-en.png" width="100%"></a>
+</p>
