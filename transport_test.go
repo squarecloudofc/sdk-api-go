@@ -171,6 +171,11 @@ func TestErrorEnvelopeOn2xx(t *testing.T) {
 	if e := asAPIError(t, c.Apps.Delete(context.Background(), "app1")); e.Code != CodeUnknown {
 		t.Fatalf("%+v", e)
 	}
+	// So is JSON with something after it, as in the other SDKs.
+	c = testClient(t, reply(200, `{"status":"success"}<html>`))
+	if e := asAPIError(t, c.Apps.Delete(context.Background(), "app1")); e.Code != CodeUnknown {
+		t.Fatalf("%+v", e)
+	}
 	// Empty and success bodies on void calls are fine.
 	c = testClient(t, reply(200, ``))
 	if err := c.Apps.Delete(context.Background(), "app1"); err != nil {

@@ -1,13 +1,16 @@
 package squarecloud_test
 
-// go test compiles and vets these examples but never runs them, because they
-// have no "Output:" comment. They never call the real API.
+// go test compiles and vets these examples. It runs only the ones with an
+// "Output:" comment, which never call the real API.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"time"
 
@@ -34,6 +37,35 @@ func Example() {
 		}
 		log.Fatal(err)
 	}
+}
+
+// Read the status and the code of a failed call. This one stops before
+// anything is sent, because the id is empty.
+func ExampleAPIError() {
+	c := squarecloud.New("your-api-key")
+
+	_, err := c.Apps.Get(context.Background(), "")
+	var apiErr *squarecloud.APIError
+	if errors.As(err, &apiErr) {
+		fmt.Println(apiErr.Status, apiErr.Code)
+	}
+	// Output: 0 INVALID_ID
+}
+
+// Test your own code against a local server instead of the Square Cloud API.
+func ExampleWithBaseURL() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"status":"success","response":{"logs":"Bot online"}}`)
+	}))
+	defer srv.Close()
+	c := squarecloud.New("your-api-key", squarecloud.WithBaseURL(srv.URL))
+
+	logs, err := c.Apps.Logs(context.Background(), "a1b2c3d4e5f60718293a4b5c6d7e8f90")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(logs)
+	// Output: Bot online
 }
 
 func ExampleAppsAPI_Create() {
@@ -98,6 +130,36 @@ func ExampleAppsAPI_Realtime() {
 		default: // A "system" or "error" event.
 			fmt.Println(ev.Event, ev.Data)
 		}
+	}
+}
+
+func ExampleAppEnvsAPI_Set() {
+	ctx := context.Background()
+	c := squarecloud.New(os.Getenv("SQUARECLOUD_API_KEY"))
+
+	envs, err := c.Apps.Envs.Set(ctx, "a1b2c3d4e5f60718293a4b5c6d7e8f90", squarecloud.EnvVars{
+		"DISCORD_TOKEN": os.Getenv("DISCORD_TOKEN"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(len(envs), "variables")
+}
+
+// Set a custom domain. The first time your account uses it, the error says
+// which TXT record proves that the domain is yours.
+func ExampleAppNetworkAPI_SetDomain() {
+	ctx := context.Background()
+	c := squarecloud.New(os.Getenv("SQUARECLOUD_API_KEY"))
+
+	err := c.Apps.Network.SetDomain(ctx, "a1b2c3d4e5f60718293a4b5c6d7e8f90", "www.example.com")
+	var apiErr *squarecloud.APIError
+	if errors.As(err, &apiErr) && apiErr.Code == squarecloud.CodeDomainNotVerified {
+		fmt.Println(apiErr.Message) // Create the record, then run this again.
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
 	}
 }
 
@@ -170,8 +232,7 @@ func ExampleDatabasesAPI_Create() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Save Password, Certificate and ConnectionURL now. The API never shows
-	// them again.
+	// Save Password and ConnectionURL now. The API never shows them again.
 	fmt.Println(db.ID, db.ConnectionURL != "")
 }
 

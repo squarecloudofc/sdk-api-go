@@ -154,6 +154,8 @@ func (a AppsAPI) StatusAll(ctx context.Context, workspaceID string) ([]StatusLis
 // Logs returns the application's most recent output, with standard output
 // and standard error together in the order they were written. It returns ""
 // when there is no output. Use [AppsAPI.Realtime] to follow the logs live.
+// You can read the logs of an application once every 5 seconds, and up to 60
+// times a minute across all your applications.
 // See [AppsAPI] for workspace applications.
 func (a AppsAPI) Logs(ctx context.Context, appID string) (string, error) {
 	r, err := call[struct {
@@ -210,12 +212,12 @@ func (d AppDeploysAPI) Current(ctx context.Context, appID string) (DeployCurrent
 	return call[DeployCurrent](ctx, d.c, http.MethodGet, appPath(appID, "/deployments/current"), nil)
 }
 
-// SetWebhook turns on deploys from a GitHub webhook and returns the webhook
-// URL to add to your repository on GitHub. accessToken is a GitHub personal
-// access token of at most 255 characters, which starts with "ghp_" or
-// "github_pat_". Pass "@" to remove the webhook, in which case the returned
-// URL is "". Any other token returns 400 INVALID_ACCESS_TOKEN. See [AppsAPI]
-// for workspace applications.
+// SetWebhook turns on deploys from a GitHub webhook, on each push and each
+// published release, and returns the webhook URL to add to your repository on
+// GitHub. accessToken is a GitHub personal access token of at most 255
+// characters, which starts with "ghp_" or "github_pat_". Pass "@" to remove
+// the webhook, in which case the returned URL is "". Any other token returns
+// 400 INVALID_ACCESS_TOKEN. See [AppsAPI] for workspace applications.
 func (d AppDeploysAPI) SetWebhook(ctx context.Context, appID, accessToken string) (string, error) {
 	r, err := call[struct {
 		Webhook string `json:"webhook"`
@@ -379,9 +381,10 @@ func (f AppFilesAPI) Write(ctx context.Context, appID, path string, content []by
 }
 
 // Move moves or renames the file at path to the new path to. See [AppsAPI]
-// for workspace applications. A workspace Maintainer, or a lower role, gets
-// 403 PERMISSION_DENIED for a directory that holds a restricted file, such as
-// an .env file.
+// for workspace applications. Nothing is replaced: when something already
+// exists at to, it returns 409 DESTINATION_EXISTS. A workspace Maintainer, or
+// a lower role, gets 403 PERMISSION_DENIED for a directory that holds a
+// restricted file, such as an .env file.
 func (f AppFilesAPI) Move(ctx context.Context, appID, path, to string) error {
 	return f.c.do(ctx, http.MethodPatch, appPath(appID, "/files"), map[string]string{"path": path, "to": to}, nil)
 }
@@ -429,8 +432,9 @@ func (s SnapshotsAPI) List(ctx context.Context, id string) ([]Snapshot, error) {
 // and for databases also 409 UPGRADE_IN_PROGRESS while the engine is
 // upgraded, so try again when that ends. It returns 429
 // DAILY_SNAPSHOTS_LIMIT_REACHED when you have used your plan's daily
-// snapshots, and 503 CLUSTER_MAINTENANCE_TRY_LATER during maintenance, so try
-// again in a few minutes.
+// snapshots, 404 SNAPSHOT_TOO_LARGE when the files of an application add up to
+// more than 10 GB, and 503 CLUSTER_MAINTENANCE_TRY_LATER during maintenance,
+// so try again in a few minutes.
 func (s SnapshotsAPI) Create(ctx context.Context, id string) (SnapshotCreated, error) {
 	var out SnapshotCreated
 	err := held(ctx, s.c, http.MethodPost, s.base+url.PathEscape(id)+"/snapshots", nil, &out)
@@ -572,11 +576,15 @@ func (n AppNetworkAPI) DNS(ctx context.Context, appID string) ([]DNSRecord, erro
 // workspace applications.
 //
 // It returns 403 UPGRADE_REQUIRED on plans other than Standard, Pro and
-// Enterprise, 400 RESERVED_DOMAIN for a Square Cloud domain, and 400
-// NOT_A_WEBSITE when the application has no subdomain. It returns 409
-// DOMAIN_ALREADY_EXISTS when another account uses the domain, and 403
-// LOAD_BALANCER_LIMIT_REACHED when the domain is already on as many of your
-// applications as your plan allows.
+// Enterprise, 400 INVALID_DOMAIN for a wildcard or malformed domain, 400
+// RESERVED_DOMAIN for a Square Cloud domain, and 400 NOT_A_WEBSITE when the
+// application has no subdomain. It returns 409 DOMAIN_ALREADY_EXISTS when
+// another account uses the domain, and 403 LOAD_BALANCER_LIMIT_REACHED when
+// the domain is already on as many of your applications as your plan allows.
+//
+// The first time your account uses a domain, it returns 403
+// DOMAIN_NOT_VERIFIED. Create the TXT record that the error's Message gives
+// at your DNS provider, then make the same call again.
 //
 // Every call counts toward a limit of 30 calls every 5 minutes for the
 // application's owner. Claiming a domain that is new to the account also

@@ -210,6 +210,29 @@ func TestSSECancelDuringReopenWait(t *testing.T) {
 	}
 }
 
+// Cancelling while a reopen waits for the headers returns the ctx error itself.
+func TestSSECancelDuringReopen(t *testing.T) {
+	var n atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := sseServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			_, _ = io.WriteString(w, "event: system\ndata: REALTIME_RECONNECT\n\n")
+			return
+		}
+		cancel()
+		<-r.Context().Done()
+	})
+	s, err := c.Apps.Realtime(ctx, "app1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if evs, err := drain(t, s); len(evs) != 1 || err != context.Canceled || n.Load() != 2 {
+		t.Fatal(evs, err, n.Load())
+	}
+}
+
 // The client timeout bounds the open until the headers arrive, never the body.
 func TestSSETimeoutOnHeadersOnly(t *testing.T) {
 	c := sseServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -664,6 +687,22 @@ func TestDownloadSnapshot(t *testing.T) {
 	}
 	werr := errors.New("disk full")
 	if err := c.DownloadSnapshot(context.Background(), srv.URL+"/s.zip", failWriter{werr}); err != werr {
+		t.Fatal(err)
+	}
+}
+
+// An HTTP/2 stream reset is a network failure, not an error of the writer.
+func TestDownloadSnapshotHTTP2Reset(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "PK first")
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	err := New("k", WithHTTPClient(srv.Client())).DownloadSnapshot(context.Background(), srv.URL+"/s.zip?Signature=secret", io.Discard)
+	if e := asAPIError(t, err); e.Status != 0 || e.Code != CodeNetworkError || e.Path != "/s.zip" {
 		t.Fatal(err)
 	}
 }

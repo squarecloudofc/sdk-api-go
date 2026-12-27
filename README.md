@@ -4,7 +4,7 @@
 
 <h1 align="center">Square Cloud SDK for Go</h1>
 
-<p align="center"><code>github.com/squarecloudofc/sdk-api-go/v4</code> is the official Go client for <a href="https://squarecloud.app/en">Square Cloud</a>, the all-in-one cloud hosting platform. Deploy, control and monitor applications and databases from your own code.</p>
+<p align="center"><code>github.com/squarecloudofc/sdk-api-go/v4</code> is the official Go client for <a href="https://squarecloud.app/en">Square Cloud</a>, the all-in-one cloud hosting platform. Deploy, control and monitor Discord bots, websites, APIs and databases from your own code.</p>
 
 <div align="center">
   <a href="https://pkg.go.dev/github.com/squarecloudofc/sdk-api-go/v4"><img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/squarecloudofc/sdk-api-go/v4.svg"></a>
@@ -122,13 +122,13 @@ The SDK never logs. To trace requests, wrap the `http.RoundTripper` of the clien
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/api-dark.png"><img alt="Typed calls to every part of the platform" src="https://cdn.squarecloud.app/png/github/band/api-light.png" width="100%"></picture></p>
 
-Wherever a method takes an application id, you can pass the composite id `"<appId>-<workspaceId>"` instead. It acts on an application that another account shares with you through a workspace. Databases work the same way, with `"<databaseId>-<workspaceId>"`. Sharing calls (`Workspaces.Apps` and `Workspaces.Databases`) always take the plain id.
+Wherever a method takes an application id, you can pass the composite id `"<appId>-<workspaceId>"` instead. It acts on an application that another account shares with you through a workspace. Databases work the same way, with `"<databaseId>-<workspaceId>"`. Sharing calls (`Workspaces.Apps` and `Workspaces.Databases`) always take the plain id. A workspace can require two-factor authentication, and then returns 403 `TWO_FACTOR_REQUIRED` to a member without it.
 
 | Group | Methods |
 |---|---|
 | `c.Account` | `Me`, `Snapshots(scope)` |
 | `c.Service` | `Status` (works without an API key) |
-| `c.AI` | `Chat` (OpenAI format; this SDK does not stream replies), `Decide(DecisionRequest)` → typed answers to up to 16 questions |
+| `c.AI` | `Chat` (OpenAI format, with up to 3 images; this SDK does not stream replies), `Decide(DecisionRequest)` → typed answers to up to 16 questions |
 | `c.Apps` | `Create(zip)`, `Get`, `Delete`, `StatusAll(workspaceID)`, `Status`, `StatusRaw`, `Start`, `Stop`, `Restart`, `Logs`, `Metrics(id, rng)`, `Realtime`, `Domains`, `LoadBalancers`, `Commit(id, r, path, filename)` |
 | `c.Apps.Deploys` | `SetWebhook(id, accessToken)`, `LinkGithubApp(id, repository, branch)`, `UnlinkGithubApp`, `List`, `Current` |
 | `c.Apps.Envs` | `Get`, `Set(id, envs)` (merge), `Replace(id, envs)`, `Delete(id, keys...)` |
@@ -150,7 +150,7 @@ Wherever a method takes an application id, you can pass the composite id `"<appI
 - `Metrics` returns the newest point first. `rng` is `"24h"`, the default that `""` also gets, or `"7d"`. With `"7d"`, the Pro and Enterprise plans get hourly points with the hour's average and peaks (`CPUMax`, `RAMMax`) for applications of 512 MB or more. Other plans and smaller applications get the 24-hour answer without an error, so check the points instead of assuming 7 days. Any other `rng` returns 400 `INVALID_PARAMETERS`. The 24-hour answer has a point every 5 minutes, or every 10 minutes for applications below 512 MB.
 - `Service.Status` also lists the open `Incidents` and the `Components` that are not fully working. Its `Status` `"unknown"` means that the check could not run, not that the platform is down.
 - `Network.Outbound` works for every application and lists the hosts it connected to in the last 15 minutes. It allows 10 calls a minute and returns 409 `OUTBOUND_UNAVAILABLE` where outbound connections are not recorded.
-- A custom domain is fully set up when every `DNSRecord` that is neither `Fallback` nor `Optional` is `"active"`. `Optional` marks the SSL records of a domain behind your own proxy (`Proxied`), and `Observed` says what public DNS holds for a pending TXT record.
+- The first time your account uses a domain, `Network.SetDomain` returns 403 `DOMAIN_NOT_VERIFIED`. Create the TXT record that `Message` gives, then call it again. A wildcard domain returns 400 `INVALID_DOMAIN`. A custom domain is fully set up when every `DNSRecord` that is neither `Fallback` nor `Optional` is `"active"`. `Optional` marks the SSL records of a domain behind your own proxy (`Proxied`), and `Observed` says what public DNS holds for a pending TXT record.
 - A workspace member with the View or Manager role gets a `Database` with `Port` 0, because the API leaves the port out. Changing a database's `RAM` restarts PostgreSQL, MySQL and Redis, and the most is 32768 MB.
 - `Members.AddUntil` and `Members.UpdateWith` set the date when a member's access ends, at most 365 days ahead. `UpdateWith` also clears it and turns the member's alerts on or off. An API key that adds a member or changes a role must hold the scopes of that role, or the call returns 403 `SCOPE_NOT_GRANTABLE`.
 - `Envs` values can span several lines. `Envs.Set` and `Envs.Delete` return 409 `ENV_FILE_UNPARSEABLE` when the `.env` file cannot be read, and `Envs.Replace` rewrites it.
@@ -161,7 +161,7 @@ Wherever a method takes an application id, you can pass the composite id `"<appI
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/uploads-dark.png"><img alt="A zip goes up and the application is online" src="https://cdn.squarecloud.app/png/github/band/uploads-light.png" width="100%"></picture></p>
 
-`Apps.Create` and `Apps.Commit` take an `io.Reader` and stream it, so the file is never loaded into memory. A commit unpacks a `.zip` into `path`, where `""` is the application's root directory, and writes any other file to `path/<filename>`. The file name is the `filename` argument, or else the name of the `*os.File`, or else `app.zip` for a create and `commit.zip` for a commit. A zip over 100 MB fails with `FILE_TOO_LARGE`. When its size is known, as for an `*os.File`, nothing is sent. Otherwise the upload stops as soon as it passes 100 MB. Uploads have no time limit, so cancel `ctx` to stop one. An upload cut off before its end returns 400 `UPLOAD_ABORTED`, and a commit during maintenance returns 503 `CLUSTER_MAINTENANCE_TRY_LATER`, so try again in a few minutes.
+`Apps.Create` and `Apps.Commit` take an `io.Reader` and stream it, so the file is never loaded into memory. A commit unpacks a `.zip` into `path`, where `""` is the application's root directory, and writes any other file to `path/<filename>`. The file name is the `filename` argument, or else the name of the `*os.File`, or else `app.zip` for a create and `commit.zip` for a commit. A zip over 100 MB fails with `FILE_TOO_LARGE`. When its size is known, as for an `*os.File`, nothing is sent. Otherwise the upload stops as soon as it passes 100 MB. An upload cut off before its end returns 400 `UPLOAD_ABORTED`, and a commit during maintenance returns 503 `CLUSTER_MAINTENANCE_TRY_LATER`, so try again in a few minutes.
 
 ```go
 f, err := os.Open("app.zip")
@@ -192,7 +192,7 @@ err = c.Apps.Files.Write(ctx, appID, "/logo.png", pngBytes)
 err = c.Apps.Files.Move(ctx, appID, "/logo.png", "/assets/logo.png")
 ```
 
-`Read` and `Write` keep text and binary files intact, byte for byte, and empty content creates an empty file. `Write` fails with `FILE_TOO_LARGE` before sending content over 10 MB, so upload larger files with `Apps.Commit`. The API returns 400 `WRITE_FAILED` when it cannot write the file. Content over 1 MiB has no time limit, like an upload. `Read` returns 413 `FILE_TOO_LARGE` for a file over 10 MB, and 400 `READ_FAILED` for a file the server cannot read. Your account can have at most 4 reads in progress at once, and a fifth returns 429 `RATE_LIMITED`, the same code as the account rate limit. `Write` returns 400 `SUBDOMAIN_REQUIRED` for a website configuration file without `SUBDOMAIN`. A workspace Maintainer, or a lower role, does not see restricted files such as `.env`, and gets 403 `PERMISSION_DENIED` when moving or deleting a directory that holds one. `List` returns 404 `FILE_NOT_FOUND` for a missing directory and 403 `BLOCKED_PATH` for a protected one. Paths are at most 256 characters long.
+`Read` and `Write` keep text and binary files intact, byte for byte, and empty content creates an empty file. `Write` fails with `FILE_TOO_LARGE` before sending content over 10 MB, so upload larger files with `Apps.Commit`. The API returns 400 `WRITE_FAILED` when it cannot write the file. `Read` returns 413 `FILE_TOO_LARGE` for a file over 10 MB, and 400 `READ_FAILED` for a file the server cannot read. Your account can have at most 4 reads in progress at once, and a fifth returns 429 `RATE_LIMITED`, the same code as the account rate limit. `Write` returns 400 `SUBDOMAIN_REQUIRED` for a website configuration file without `SUBDOMAIN`. A workspace Maintainer, or a lower role, does not see restricted files such as `.env`, and gets 403 `PERMISSION_DENIED` when moving or deleting a directory that holds one. `List` returns 404 `FILE_NOT_FOUND` for a missing directory and 403 `BLOCKED_PATH` for a protected one. `Move` never replaces anything: it returns 409 `DESTINATION_EXISTS` when the new path already exists. Paths are at most 256 characters long.
 
 ### Snapshots
 
@@ -237,7 +237,7 @@ default: // "none" means that the result is no longer available.
 }
 ```
 
-Every listed `Snapshot` has a `VersionID`, which `Restore` takes, and a `URL`, a download link for `DownloadSnapshot` that is valid for 1 hour from when it was issued. Listings are cached, so a listed link can have only about 15 minutes left. Only `Create` can return an empty `URL` and `Key`, when the API key lacks the `snapshots:read` scope. Listings return 503 `SNAPSHOTS_UNAVAILABLE` while snapshot storage cannot answer, so try again in about 30 seconds. `DownloadSnapshot` never sends your API key with the download and never puts the link in its errors. It has no time limit, so cancel `ctx` to stop it.
+Every listed `Snapshot` has a `VersionID`, which `Restore` takes, and a `URL`, a download link for `DownloadSnapshot` that is valid for 1 hour from when it was issued. Listings are cached, so a listed link can have only about 15 minutes left. Only `Create` can return an empty `URL` and `Key`, when the API key lacks the `snapshots:read` scope. Listings return 503 `SNAPSHOTS_UNAVAILABLE` while snapshot storage cannot answer, so try again in about 30 seconds. `DownloadSnapshot` never sends your API key with the download and never puts the link in its errors.
 
 A restore that takes longer than about 90 seconds keeps running after the call returns. `Restore` then returns `Pending: true`, which is not an error. `RestoreState` reports the last restore. Its state is `queued` or `running` while the restore runs, with the current `Step`, and then `success` or `error`, with a `Code`, for 1 hour after it ends. It is `none` when there was no recent restore. `RestoreState` allows 30 calls a minute, so poll it every few seconds.
 
@@ -250,7 +250,7 @@ A restore can fail with these errors:
 - 429 `DAILY_RESTORES_LIMIT_REACHED` when you have used the restores of the day, which your plan sets for applications and databases together. Trying again is useless until the 24-hour window moves on.
 - 503 `CLUSTER_MAINTENANCE_TRY_LATER`, during maintenance, and `SNAPSHOTS_UNAVAILABLE` while snapshot storage cannot answer.
 
-Snapshot `Create` can also return 409 `RESTORE_IN_PROGRESS` and 503 `CLUSTER_MAINTENANCE_TRY_LATER`.
+Snapshot `Create` can also return 404 `SNAPSHOT_TOO_LARGE`, for an application with more than 10 GB of files, 409 `RESTORE_IN_PROGRESS` and 503 `CLUSTER_MAINTENANCE_TRY_LATER`.
 
 ### Realtime
 
@@ -278,15 +278,15 @@ for {
 }
 ```
 
-Every event has `Event`, `Data`, which is the text the server sent, and `ID`. When the stream cannot open, `Realtime` returns the error before any event, such as 429 `REALTIME_MAX_CONNECTIONS`. When the connection drops, or the server sends `REALTIME_RECONNECT`, the stream reopens by itself, up to 3 times in a row. A `logs` or `status` event resets that count. The API allows one open per application every 5 seconds, so each reopen waits until at least 5.5 seconds have passed since the previous one. When the reopens run out, `Next` returns `NETWORK_ERROR`. The client timeout applies only until the stream opens, and after that only `ctx` limits it. The loop ends when the server closes the stream after its 10-minute limit, after a `REALTIME_DISCONNECTED` event, or when you cancel `ctx`. You can have at most 5 streams open per account and 30 per application.
+Every event has `Event`, `Data`, which is the text the server sent, and `ID`. When the stream cannot open, `Realtime` returns the error before any event, such as 429 `REALTIME_MAX_CONNECTIONS`. When the connection drops, or the server sends `REALTIME_RECONNECT`, the stream reopens by itself, up to 3 times in a row. A `logs` or `status` event resets that count. The API allows one open per application every 5 seconds, so each reopen waits until at least 5.5 seconds have passed since the previous one. When the reopens run out, `Next` returns `NETWORK_ERROR`. The loop ends when the server closes the stream after its 10-minute limit, after a `REALTIME_DISCONNECTED` event, or when you cancel `ctx`. You can have at most 5 streams open per account and 30 per application.
 
 ### GitHub deploys
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/github-dark.png"><img alt="A push on GitHub puts the new version online" src="https://cdn.squarecloud.app/png/github/band/github-light.png" width="100%"></picture></p>
 
 ```go
-// Deploy from a GitHub webhook. SetWebhook returns the URL to add on GitHub,
-// or "" after "@" removes the webhook.
+// Deploy each push and published release from a GitHub webhook. SetWebhook
+// returns the URL to add on GitHub, or "" after "@" removes the webhook.
 url, err := c.Apps.Deploys.SetWebhook(ctx, appID, "ghp_xxx")
 
 // Or deploy through the Square Cloud GitHub App.
@@ -321,13 +321,13 @@ if errors.As(err, &apiErr) && apiErr.Code == squarecloud.CodeMissingScope {
 }
 ```
 
-- When no response arrives, `Status` is `0` and `Code` is `NETWORK_ERROR` or `TIMEOUT`. `Unwrap` returns the original error.
-- Local checks send nothing and leave `Status` at `0`. They return `FILE_TOO_LARGE`, `INVALID_ID` for an id that is empty, `.` or `..`, and `INVALID_API_KEY` for an empty key. Their `Message` says what to fix.
+- When no response arrives, `Status` is `0` and `Code` is `NETWORK_ERROR` or `TIMEOUT`.
+- Local checks send nothing and leave `Status` at `0`. They return `FILE_TOO_LARGE`, `INVALID_ID` for an id that is empty, `.` or `..`, and `INVALID_API_KEY` for an empty key.
 - A response without a code, such as a proxy page or a failed snapshot download, gets `UNKNOWN_ERROR` with the message `HTTP <status>`. A successful response whose body is not JSON gets `UNKNOWN_ERROR` with the message `Invalid JSON in HTTP <status> response`.
 - An API key that is missing, unknown, revoked or expired gets 401 `ACCESS_DENIED`.
-- When `Start`, `Stop` or `Restart` cannot act, it returns 409 with a code and no message. The codes are `CONTAINER_ALREADY_STARTED`, `CONTAINER_ALREADY_STOPPED`, `CONTAINER_TEMPORARILY_SUSPENDED` for applications, `CONTAINER_NOT_FOUND`, `CONTAINER_INSUFFICIENT_DISK_SPACE`, `CONTAINER_NETWORK_CONFLICT`, `ACTION_FAILED` and `RESTORE_IN_PROGRESS`. The SDK returns an "already started" or "already stopped" answer as an error like any other, so treat it as success in your code when that is what you need. A 503 `ACTION_FAILED` means that the server did not hear back in time, so the action may have run anyway. Check the status before you try again.
-- `RESTORE_IN_PROGRESS` is 409 while a snapshot restore holds the application or database. Delete, start and stop of applications and databases, application restart and commit, and snapshot `Create` and `Restore` can return it. Database `Update`, `Delete`, `ResetCredentials` and snapshot `Create` also return 409 `UPGRADE_IN_PROGRESS` while the engine is upgraded. A concurrent write to environment variables returns 409 `ENV_BUSY`. The SDK retries none of them.
-- A successful response whose body reports an error fails too. A 202 is never an error. `SNAPSHOT_PROCESSING` becomes `SnapshotCreated{Pending: true}`, and `SNAPSHOT_RESTORE_PROCESSING` becomes `SnapshotRestored{Pending: true}`.
+- When `Start`, `Stop` or `Restart` cannot act, it returns 409 with a code and no message. The codes are `CONTAINER_ALREADY_STARTED`, `CONTAINER_ALREADY_STOPPED`, `CONTAINER_TEMPORARILY_SUSPENDED` for applications, `CONTAINER_NOT_FOUND`, `CONTAINER_INSUFFICIENT_DISK_SPACE`, `CONTAINER_NETWORK_CONFLICT`, `ACTION_FAILED` and `RESTORE_IN_PROGRESS`. Treat an "already started" or "already stopped" answer as success when that is what you need. A 503 `ACTION_FAILED` means that the server did not hear back in time, so the action may have run anyway. Check the status before you try again.
+- `RESTORE_IN_PROGRESS` is 409 while a snapshot restore holds the application or database. Delete, start and stop of applications and databases, application restart and commit, and snapshot `Create` and `Restore` can return it. Database `Update`, `Delete`, `ResetCredentials` and snapshot `Create` also return 409 `UPGRADE_IN_PROGRESS` while the engine is upgraded. A concurrent write to environment variables returns 409 `ENV_BUSY`.
+- A successful response whose body reports an error fails too, except a 202, which means `Pending: true` on a snapshot.
 - Every `AI.Chat` and `AI.Decide` error follows the OpenAI format, including authentication errors, 429 and 503. `Code` is its lowercase code, such as `access_denied`, `upgrade_required`, `rate_limit_exceeded`, `weekly_limit_reached`, `database_unavailable` or `server_overloaded`, or its type when there is no code.
 - `Error()` returns `squarecloud: <METHOD> <path>: HTTP <status> <CODE>: <message>`. It leaves out `HTTP <status>` when the status is `0`, and `: <message>` when the message is empty.
 - There is a `Code*` constant for every code that the API documents, checked against the spec in CI, and for the SDK's own codes. The API can add codes, so handle a code you do not know by its HTTP status.
@@ -337,8 +337,8 @@ if errors.As(err, &apiErr) && apiErr.Code == squarecloud.CodeMissingScope {
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cdn.squarecloud.app/png/github/band/retries-dark.png"><img alt="A call that waits, tries again and works" src="https://cdn.squarecloud.app/png/github/band/retries-light.png" width="100%"></picture></p>
 
 - **Timeouts.** `WithTimeout`, 30 seconds by default, applies only when `ctx` has no deadline, and one limit covers every attempt of a call. Calls that the API can hold open get at least 2 minutes. They are `Start`, `Stop` and `Restart` of applications and databases, `Databases.Create`, `Databases.ResetCredentials`, whose certificate reset restarts the database, and snapshot `Create` and `Restore`. `AI.Chat` and `AI.Decide` also get at least 2 minutes. The AI answers within 90 seconds or returns 503 `server_overloaded`, which is safe to try again, but the SDK does not retry it. A longer timeout wins over the 2-minute minimum, and `WithTimeout(0)` turns every time limit off. Uploads, `Files.Write` over 1 MiB and `DownloadSnapshot` have no time limit, so cancel `ctx` to stop them. `Realtime` applies the timeout only until the stream opens.
-- **Retries.** The SDK repeats a call only when that is safe, up to `WithMaxRetries` times, 2 by default. It waits longer before each new attempt, starting below half a second and doubling up to 8 seconds, with some randomness. It repeats network errors on GET requests, including a response cut off midway, a realtime open, and a snapshot download that has not started. It repeats 503 `ANALYTICS_BUSY` on any request, because the API refused it before doing any work. It repeats 503 `DATABASE_UNAVAILABLE` only on GET requests, because on other methods the change may already have started. You can repeat an idempotent change yourself. The SDK never repeats a timeout or a 429. It does not repeat 503 `SNAPSHOTS_UNAVAILABLE`, for which the API asks you to wait about 30 seconds, or 503 `CLUSTER_MAINTENANCE_TRY_LATER`, which lasts minutes. It does not repeat a 409 from a busy resource either, such as `RESTORE_IN_PROGRESS`, `SNAPSHOT_IN_PROGRESS` or `ENV_BUSY`. You decide when to try those again.
-- **Rate limits.** Every account has a limit of requests per minute, set by its plan ([values](https://docs.squarecloud.app/en/api-reference/limitations-and-restrictions)). Going over it, or over the limit of a single operation, returns 429 `RATE_LIMITED` or `KEEP_CALM`. `RATE_LIMITED` can block the account, API key or IP address for about 30 minutes. It also replaces `RATE_LIMIT_EXCEEDED` on the network calls and on `Account.Snapshots`. `CodeRateLimit` and `CodeRateLimitExceeded` remain, marked deprecated. The API does not say when to try again, which is why the SDK never retries a 429.
+- **Retries.** The SDK repeats a call only when that is safe, up to `WithMaxRetries` times, 2 by default. It waits longer before each new attempt, starting below half a second and doubling up to 8 seconds, with some randomness. It repeats network errors on GET requests, including a response cut off midway, a realtime open, and a snapshot download that has not started. It repeats 503 `ANALYTICS_BUSY` on any request, because the API refused it before doing any work. It repeats 503 `DATABASE_UNAVAILABLE` only on GET requests, because on other methods the change may already have started. The SDK never repeats a timeout or a 429. It does not repeat 503 `SNAPSHOTS_UNAVAILABLE`, for which the API asks you to wait about 30 seconds, or 503 `CLUSTER_MAINTENANCE_TRY_LATER`, which lasts minutes. It does not repeat a 409 from a busy resource either, such as `RESTORE_IN_PROGRESS`, `SNAPSHOT_IN_PROGRESS` or `ENV_BUSY`. You decide when to try those again.
+- **Rate limits.** Every account has a limit of requests per minute, set by its plan ([values](https://docs.squarecloud.app/en/api-reference/limitations-and-restrictions)). Going over it, or over the limit of a single operation, returns 429 `RATE_LIMITED` or `KEEP_CALM`. `RATE_LIMITED` can block the account, API key or IP address for about 30 minutes. The network calls and `Account.Snapshots` also use it for their own limits. `Apps.Logs` allows 60 reads a minute across your applications, so follow logs with `Apps.Realtime`. The API does not say when to try again, which is why the SDK never retries a 429.
 
 ## Development
 

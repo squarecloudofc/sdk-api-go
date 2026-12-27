@@ -2,6 +2,7 @@ package squarecloud
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -233,7 +234,8 @@ func (s *Realtime) Next() (RealtimeEvent, error) {
 				return RealtimeEvent{}, e
 			}
 			if err := s.reopen(); err != nil {
-				return RealtimeEvent{}, err // not a normal end, even after a clean EOF
+				// Not a normal end, even after a clean EOF.
+				return RealtimeEvent{}, cmp.Or(s.ctx.Err(), err)
 			}
 			typ, hasData = "", false
 			data.Reset()

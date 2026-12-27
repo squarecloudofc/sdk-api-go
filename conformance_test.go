@@ -31,7 +31,7 @@ import (
 // unknown fields, and every 4xx/5xx example must come back as *APIError with
 // the example's status and code.
 
-const specVersion, specOps, specCodes = "14.82.8", 74, 163
+const specVersion, specOps, specCodes = "14.127.2", 74, 166
 
 // Out of SDK scope: codegen and GitHub's webhook.
 var notSDK = map[string]bool{"GET /v2/openapi.json": true, "POST /v2/git/webhook/{webhook}": true}
@@ -42,6 +42,7 @@ type schema struct {
 	Required   []string           `json:"required"`
 	Properties map[string]*schema `json:"properties"`
 	Enum       []any              `json:"enum"`
+	Const      any                `json:"const"`
 	OneOf      []*schema          `json:"oneOf"`
 	Items      *schema            `json:"items"`
 }
@@ -53,6 +54,9 @@ func matches(s *schema, v any) bool {
 	}
 	if len(s.OneOf) > 0 {
 		return slices.ContainsFunc(s.OneOf, func(b *schema) bool { return matches(b, v) })
+	}
+	if s.Const != nil && v != s.Const {
+		return false
 	}
 	if len(s.Enum) > 0 && !slices.Contains(s.Enum, v) {
 		return false
@@ -266,11 +270,12 @@ func confCases() []confCase {
 			return v(c.Account.Snapshots(ctx, SnapshotScopeDatabases))
 		}},
 		{name: "Service.Status", call: func(ctx context.Context, c *Client) (any, error) { return v(c.Service.Status(ctx)) }},
-		{name: "AI.Chat", b: `{"messages":[{"role":"user","content":"hi"},{"role":"user","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}],` +
+		{name: "AI.Chat", b: `{"messages":[{"role":"user","content":"hi"},{"role":"user","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]},{"role":"user","content":[{"type":"text","text":"c"},{"type":"image_url","image_url":{"url":"https://x.dev/a.png"}}]}],` +
 			`"tool_choice":"auto","max_tokens":10,"max_completion_tokens":20,"temperature":0.2,"stop":["END"],"reasoning_effort":"low"}`,
 			call: func(ctx context.Context, c *Client) (any, error) {
 				temp := 0.2
-				return v(c.AI.Chat(ctx, ChatRequest{Messages: []ChatMessage{{Role: "user", Content: "hi"}, {Role: "user", ContentParts: []string{"a", "b"}}},
+				return v(c.AI.Chat(ctx, ChatRequest{Messages: []ChatMessage{{Role: "user", Content: "hi"}, {Role: "user", ContentParts: []string{"a", "b"}},
+					{Role: "user", Content: "c", ImageURLs: []string{"https://x.dev/a.png"}}},
 					MaxTokens: 10, MaxCompletionTokens: 20, Temperature: &temp, ToolChoice: "auto", Stop: []string{"END"}, ReasoningEffort: "low"}))
 			}},
 		{name: "AI.Decide", b: `{"state":"The checkout page fails","questions":{"is_bug":{"type":"noul"},"team":{"type":"choice","criteria":{"payments":"Billing"}}}}`,
@@ -720,7 +725,7 @@ func checkDecoded(got any, ex example, check func(bool, string, ...any)) {
 	check(err == nil, "%d %s: example does not strictly decode into %v: %v", ex.status, ex.name, typ, err)
 }
 
-// SDK-STANDARD 3, rule 3: a key without snapshots:read gets a 200 snapshot
+// A key without snapshots:read gets a 200 snapshot
 // create with an empty response (no spec example shows it). It is done, not
 // pending, with URL and Key empty, the same in all three SDKs.
 func TestSnapshotCreateEmptyResponse(t *testing.T) {
@@ -844,7 +849,8 @@ func TestErrorCodeConstants(t *testing.T) {
 	}
 	sdkOnly := map[string]bool{CodeNetworkError: true, CodeTimeout: true, CodeUnknown: true, CodeInvalidAPIKey: true,
 		// Deprecated: the API no longer sends them.
-		CodeRateLimit: true, CodeRateLimitExceeded: true, CodeMetricsNotSupported: true, CodeUploadBusy: true, CodeStorageUploadFailed: true}
+		CodeRateLimit: true, CodeRateLimitExceeded: true, CodeMetricsNotSupported: true, CodeUploadBusy: true, CodeStorageUploadFailed: true,
+		CodeRetrospectiveNotFound: true}
 	// Listed in the enum, but only an internal (non-public) route sends them.
 	internal := map[string]bool{"SUBDOMAIN_TAKEN": true, "DEPLOY_FAILED": true}
 	for _, c := range enum {

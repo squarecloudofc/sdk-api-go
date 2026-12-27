@@ -892,7 +892,7 @@ type DatabaseCreate struct {
 	Memory int          `json:"memory"`
 	Type   DatabaseType `json:"type"`
 	// Version is the engine version. It can be a full version or a major or
-	// minor version such as "8".
+	// minor version such as "8". Any other version creates the latest one.
 	Version string `json:"version"`
 }
 
@@ -960,6 +960,15 @@ type Workspace struct {
 	// OwnerFeatures says what the owner's plan gives the members. Only
 	// [WorkspacesAPI.Get] sends it, so it is nil in [WorkspacesAPI.List].
 	OwnerFeatures *WorkspaceOwnerFeatures `json:"owner_features,omitempty"`
+	// RequireTwoFactor says whether members need two-factor authentication on
+	// their account to use the workspace. The owner changes it in the
+	// dashboard.
+	RequireTwoFactor bool `json:"require_2fa,omitempty"`
+	// Locked is "two_factor" when the workspace requires two-factor
+	// authentication and your account does not have it. Applications and
+	// Databases are then empty. Only [WorkspacesAPI.List] sends it, and it is
+	// "" otherwise.
+	Locked string `json:"locked,omitempty"`
 }
 
 // WorkspaceIcon is the icon of a [Workspace]. Name is one of "briefcase",
@@ -1026,6 +1035,10 @@ type WorkspaceMember struct {
 	// LastActiveAt is the member's last activity. The API sends it only to
 	// the owner and to active admins, and it is nil when unknown.
 	LastActiveAt *time.Time `json:"last_active_at,omitempty"`
+	// TwoFactor says whether the member has two-factor authentication on. The
+	// API sends it only to the owner, in [WorkspacesAPI.Get]. It is nil
+	// otherwise.
+	TwoFactor *bool `json:"two_factor,omitempty"`
 }
 
 // WorkspaceMemberUpdate holds the changes that
@@ -1133,6 +1146,11 @@ type ChatMessage struct {
 	// of text parts that the API joins with line breaks. It is never filled
 	// in a reply.
 	ContentParts []string `json:"-"`
+	// ImageURLs holds the images of a "user" message, sent after its text.
+	// Each is a JPEG, PNG, WebP or GIF, as a public https link or a base64
+	// data:image/... URL of up to 2 MB. A request takes at most 3 images,
+	// counting every message in it. It is never filled in a reply.
+	ImageURLs []string `json:"-"`
 	// ToolCallID is the id of the tool call that a "tool" message answers.
 	ToolCallID string `json:"tool_call_id,omitempty"`
 	// ToolCalls holds the tool calls of an "assistant" message, as OpenAI
@@ -1140,24 +1158,33 @@ type ChatMessage struct {
 	ToolCalls []json.RawMessage `json:"tool_calls,omitempty"`
 }
 
-// MarshalJSON sends ContentParts, when it is set, as the content of the
-// message.
+// MarshalJSON sends the content of the message as a list of parts when
+// ContentParts or ImageURLs is set.
 func (m ChatMessage) MarshalJSON() ([]byte, error) {
 	type plain ChatMessage // without this method
-	if m.ContentParts == nil {
+	if m.ContentParts == nil && len(m.ImageURLs) == 0 {
 		return json.Marshal(plain(m))
 	}
-	type part struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+	texts := m.ContentParts
+	if texts == nil && m.Content != "" {
+		texts = []string{m.Content}
 	}
-	parts := make([]part, len(m.ContentParts))
-	for i, t := range m.ContentParts {
-		parts[i] = part{"text", t}
+	parts := make([]any, 0, len(texts)+len(m.ImageURLs))
+	for _, t := range texts {
+		parts = append(parts, struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}{"text", t})
+	}
+	for _, u := range m.ImageURLs {
+		parts = append(parts, struct {
+			Type     string            `json:"type"`
+			ImageURL map[string]string `json:"image_url"`
+		}{"image_url", map[string]string{"url": u}})
 	}
 	return json.Marshal(struct {
 		plain
-		Content []part `json:"content"` // shadows plain.Content
+		Content []any `json:"content"` // shadows plain.Content
 	}{plain(m), parts})
 }
 

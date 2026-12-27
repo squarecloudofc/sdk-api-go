@@ -104,9 +104,16 @@ const (
 	// [APIError].
 	CodeDatabaseUnavailable = "DATABASE_UNAVAILABLE"
 	CodeDeleteFailed        = "DELETE_FAILED"
+	// CodeDestinationExists comes with 409 from [AppFilesAPI.Move] when
+	// something already exists at the new path. Nothing is replaced.
+	CodeDestinationExists   = "DESTINATION_EXISTS"
 	CodeDNSFailed           = "DNS_FAILED"
 	CodeDomainAlreadyExists = "DOMAIN_ALREADY_EXISTS"
-	CodeEmptyResponse       = "EMPTY_RESPONSE"
+	// CodeDomainNotVerified comes with 403 from [AppNetworkAPI.SetDomain] the
+	// first time your account uses a domain. The message has the TXT record to
+	// create.
+	CodeDomainNotVerified = "DOMAIN_NOT_VERIFIED"
+	CodeEmptyResponse     = "EMPTY_RESPONSE"
 	// CodeEnvBusy comes with 409 when another write to the same environment
 	// variables was in progress. The SDK does not retry it.
 	CodeEnvBusy           = "ENV_BUSY"
@@ -181,9 +188,11 @@ const (
 	CodeInvalidResetType  = "INVALID_RESET_TYPE"
 	CodeInvalidScope      = "INVALID_SCOPE"
 	CodeInvalidSnapshotID = "INVALID_SNAPSHOT_ID"
-	CodeInvalidSubdomain  = "INVALID_SUBDOMAIN"
-	CodeInvalidTimeRange  = "INVALID_TIME_RANGE"
-	CodeInvalidVersionID  = "INVALID_VERSION_ID"
+	// CodeInvalidSubdomain comes with 400 when the SUBDOMAIN of the
+	// configuration file is malformed, reserved or already taken.
+	CodeInvalidSubdomain = "INVALID_SUBDOMAIN"
+	CodeInvalidTimeRange = "INVALID_TIME_RANGE"
+	CodeInvalidVersionID = "INVALID_VERSION_ID"
 	// CodeKeepCalm comes with 429 when one call is made too often. The SDK
 	// never retries it.
 	CodeKeepCalm                 = "KEEP_CALM"
@@ -233,9 +242,9 @@ const (
 	// into the application or database. The SDK does not retry it.
 	CodeRestoreInProgress  = "RESTORE_IN_PROGRESS"
 	CodeRestoreInterrupted = "RESTORE_INTERRUPTED"
-	// CodeRetrospectiveNotFound is sent only by the Square Cloud dashboard,
-	// never in answer to the calls of this SDK. It is listed so that every
-	// documented code has a constant.
+	// CodeRetrospectiveNotFound is a former code of the Square Cloud dashboard.
+	//
+	// Deprecated: The API no longer sends it.
 	CodeRetrospectiveNotFound = "RETROSPECTIVE_NOT_FOUND"
 	CodeRouteNotFound         = "ROUTE_NOT_FOUND"
 	CodeSaveFailed            = "SAVE_FAILED"
@@ -257,11 +266,17 @@ const (
 	// CodeSnapshotRestoreProcessing is never returned as an error. The SDK
 	// reports it as [SnapshotRestored.Pending].
 	CodeSnapshotRestoreProcessing = "SNAPSHOT_RESTORE_PROCESSING"
-	CodeStaticAppEnvNotSupported  = "STATIC_APP_ENV_NOT_SUPPORTED"
+	// CodeSnapshotTooLarge comes with 404 when the files of an application add
+	// up to more than 10 GB, the most a snapshot holds.
+	CodeSnapshotTooLarge         = "SNAPSHOT_TOO_LARGE"
+	CodeStaticAppEnvNotSupported = "STATIC_APP_ENV_NOT_SUPPORTED"
 	// CodeSubdomainRequired comes with 400 from [AppFilesAPI.Write] when the
 	// configuration file of a website has no SUBDOMAIN.
-	CodeSubdomainRequired        = "SUBDOMAIN_REQUIRED"
-	CodeTooManyEnvVars           = "TOO_MANY_ENV_VARS"
+	CodeSubdomainRequired = "SUBDOMAIN_REQUIRED"
+	CodeTooManyEnvVars    = "TOO_MANY_ENV_VARS"
+	// CodeTwoFactorRequired comes with 403 when the workspace requires
+	// two-factor authentication and your account does not have it.
+	CodeTwoFactorRequired        = "TWO_FACTOR_REQUIRED"
 	CodeUnableToFetchAnalytics   = "UNABLE_TO_FETCH_ANALYTICS"
 	CodeUnableToFetchErrors      = "UNABLE_TO_FETCH_ERRORS"
 	CodeUnableToFetchPerformance = "UNABLE_TO_FETCH_PERFORMANCE"

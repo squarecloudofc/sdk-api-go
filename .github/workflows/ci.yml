@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", LICENSE]
   pull_request:
+    paths-ignore: ["**.md", LICENSE]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -26,8 +28,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go }}
-          cache: false # zero dependencies, no go.sum
+          # No go.sum to key the build cache on (zero dependencies). This file pins staticcheck, the slowest build
+          cache-dependency-path: .github/workflows/ci.yml
       - name: gofmt
+        if: matrix.go == 'stable'
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - name: staticcheck
         if: matrix.go == 'stable'

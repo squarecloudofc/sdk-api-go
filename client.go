@@ -1,7 +1,8 @@
-// Package squarecloud is the official Go SDK for the Square Cloud API.
+// Package squarecloud is the official Go SDK for Square Cloud, to deploy,
+// control and monitor Discord bots, websites, APIs and databases.
 //
-// Create a [Client] with your API key and call the API through its groups,
-// such as Account, Apps, Databases and Workspaces:
+// Create a [Client] with your API key and call the Square Cloud API through
+// its groups, such as [AppsAPI], [DatabasesAPI] and [WorkspacesAPI]:
 //
 //	ctx := context.Background()
 //	c := squarecloud.New(os.Getenv("SQUARECLOUD_API_KEY"))
@@ -15,6 +16,10 @@
 // Every method takes a [context.Context] first. Cancel it, or give it a
 // deadline, to stop a call. A Client is safe for concurrent use, so create one
 // and share it.
+//
+// Start with [AppsAPI.Create] to deploy an application from a zip,
+// [AppsAPI.Realtime] to follow its logs, and [DatabasesAPI.Create] to create a
+// PostgreSQL, MySQL, MongoDB or Redis database.
 //
 // A failed call returns an [*APIError]. Use [errors.As] to read its HTTP
 // status and error code.
@@ -43,7 +48,7 @@ import (
 const (
 	// Version is the version of this SDK. It is part of the default
 	// User-Agent header.
-	Version = "4.1.0"
+	Version = "4.2.0"
 	// DefaultBaseURL is the address of the Square Cloud API. Use
 	// [WithBaseURL] to send requests somewhere else, such as a proxy or a
 	// test server.
@@ -269,8 +274,7 @@ func (e *APIError) Unwrap() error { return e.err }
 // netError is a failure with no complete response, classified by netCode;
 // the cause is the message.
 func netError(method, path string, err error) *APIError {
-	code, _ := netCode(err)
-	return &APIError{Code: code, Message: err.Error(), Method: method, Path: path, err: err}
+	return &APIError{Code: netCode(err), Message: err.Error(), Method: method, Path: path, err: err}
 }
 
 // raw marks a response that is not wrapped in {status, response}.
@@ -480,7 +484,7 @@ func decode(res *http.Response, data []byte, out any) error {
 		// says: SNAPSHOT_PROCESSING (snapshot Create) and
 		// SNAPSHOT_RESTORE_PROCESSING (Restore). Pending, not failed; but a
 		// body that is not JSON (a proxy page) is not the API's answer.
-		if err := json.NewDecoder(bytes.NewReader(data)).Decode(new(json.RawMessage)); err != nil && err != io.EOF {
+		if err := unmarshal(data, new(json.RawMessage)); err != nil {
 			return invalid(err)
 		}
 		switch s := out.(type) {
@@ -506,7 +510,7 @@ func decode(res *http.Response, data []byte, out any) error {
 	default:
 		env.Response = out
 	}
-	err := json.NewDecoder(bytes.NewReader(data)).Decode(target) // tolerates an empty body and trailing data
+	err := unmarshal(data, target)
 	if env.Status == "error" {
 		e.Code, e.Message = cmp.Or(env.Code, CodeUnknown), env.Message
 		if env.Code == "" && env.Message == "" {
@@ -514,24 +518,28 @@ func decode(res *http.Response, data []byte, out any) error {
 		}
 		return e
 	}
-	if err != nil && err != io.EOF {
+	if err != nil {
 		return invalid(err)
 	}
 	return nil
 }
 
-// netCode classifies a transport failure: CodeTimeout for a deadline,
-// CodeNetworkError otherwise. ok is false when err does not look like one
-// (a JSON syntax or io.Writer error).
-func netCode(err error) (code string, ok bool) {
-	var ne net.Error
-	switch {
-	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout():
-		return CodeTimeout, true
-	case errors.Is(err, context.Canceled) || errors.As(err, &ne) || errors.Is(err, io.ErrUnexpectedEOF):
-		return CodeNetworkError, true
+// unmarshal is json.Unmarshal that accepts an empty body.
+func unmarshal(data []byte, v any) error {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil
 	}
-	return CodeNetworkError, false
+	return json.Unmarshal(data, v)
+}
+
+// netCode classifies a transport failure: CodeTimeout for a deadline,
+// CodeNetworkError otherwise.
+func netCode(err error) string {
+	var ne net.Error
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout() {
+		return CodeTimeout
+	}
+	return CodeNetworkError
 }
 
 // closeBody drains a little so the keep-alive connection can be reused.
@@ -686,10 +694,25 @@ func (c *Client) DownloadSnapshot(ctx context.Context, link string, w io.Writer)
 		return err
 	}
 	defer res.Body.Close()
-	if _, err = io.Copy(w, res.Body); err != nil {
-		if _, ok := netCode(err); ok { // a writer error is returned as is
-			return netError(http.MethodGet, res.Request.URL.EscapedPath(), err)
-		}
+	body := &errReader{r: res.Body}
+	_, err = io.Copy(w, body)
+	if body.err != nil {
+		return netError(http.MethodGet, res.Request.URL.EscapedPath(), body.err)
 	}
-	return err
+	return err // an error from w, returned as is
+}
+
+// errReader keeps the read error of r, which io.Copy does not tell apart from
+// an error of the writer.
+type errReader struct {
+	r   io.Reader
+	err error
+}
+
+func (e *errReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != io.EOF {
+		e.err = err
+	}
+	return n, err
 }

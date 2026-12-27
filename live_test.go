@@ -2,7 +2,7 @@
 
 package squarecloud
 
-// The live suite (SDK-STANDARD 10.1) runs every operation against the real
+// The live suite runs every operation against the real
 // API with the key in SQUARECLOUD_API_KEY, creating and deleting real
 // resources named sdk-live-go-<base36 ms>. It is skipped without the key and
 // never runs in CI:
